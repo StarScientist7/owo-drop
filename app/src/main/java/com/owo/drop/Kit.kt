@@ -73,14 +73,14 @@ class OwoFace(c: Context) : View(c) {
         cv.save(); cv.translate((width - 100 * s) / 2, (height - 100 * s) / 2 + sin(t * 2.2f) * 2 * s); cv.scale(s, s)
         p.style = Paint.Style.FILL
         p.color = Pal.paleBlue; cv.drawCircle(50f, 50f, 48f, p)
-        p.color = Pal.rust; cv.drawRoundRect(30f, 72f, 70f, 84f, 6f, 6f, p); cv.drawRoundRect(58f, 76f, 74f, 94f, 4f, 4f, p)   // scarf
-        p.color = Pal.white; cv.drawCircle(50f, 52f, 26f, p)                                       // face
-        p.color = Pal.brown; cv.drawArc(23f, 24f, 77f, 78f, 185f, 170f, true, p)                    // cap
-        p.color = Pal.navy; p.style = Paint.Style.STROKE; p.strokeWidth = 3f
+        p.color = Pal.RUST; cv.drawRoundRect(30f, 72f, 70f, 84f, 6f, 6f, p); cv.drawRoundRect(58f, 76f, 74f, 94f, 4f, 4f, p)   // scarf
+        p.color = Pal.WHITE; cv.drawCircle(50f, 52f, 26f, p)                                       // face
+        p.color = 0xFF7A3E12.toInt(); cv.drawArc(23f, 24f, 77f, 78f, 185f, 170f, true, p)                    // cap
+        p.color = Pal.NAVY; p.style = Paint.Style.STROKE; p.strokeWidth = 3f
         cv.drawLine(26f, 40f, 74f, 40f, p)
-        p.style = Paint.Style.FILL; p.color = Pal.glass
+        p.style = Paint.Style.FILL; p.color = 0xD9FFFFFF.toInt()
         cv.drawCircle(40f, 36f, 7f, p); cv.drawCircle(60f, 36f, 7f, p)                              // goggles up
-        p.style = Paint.Style.STROKE; p.color = Pal.navy; p.strokeWidth = 2.6f
+        p.style = Paint.Style.STROKE; p.color = Pal.NAVY; p.strokeWidth = 2.6f
         cv.drawCircle(40f, 36f, 7f, p); cv.drawCircle(60f, 36f, 7f, p)
         val blink = (t % 4f) > 3.85f
         if (blink) { cv.drawLine(37f, 55f, 45f, 55f, p); cv.drawLine(55f, 55f, 63f, 55f, p) }
@@ -199,7 +199,7 @@ object Kit {
         head(a, box, "Did a friend send you OWO?")
         body(a, box, "Type their invite code. They get a trophy, you get OWO's eternal gratitude.", 15f, Pal.navy)
         val code = EditText(a).apply {
-            hint = "Their code, like K7F2X"; setTextColor(Pal.navy); textSize = 17f; background = shape(Pal.paleBlue, a.dp(16f)); setPadding(a.dpi(16), a.dpi(13), a.dpi(16), a.dpi(13))
+            hint = "Their code, like K7F2X"; setTextColor(Pal.navy); setHintTextColor(Pal.ink2); textSize = 17f; background = shape(Pal.paleBlue, a.dp(16f)); setPadding(a.dpi(16), a.dpi(13), a.dpi(16), a.dpi(13))
             isSingleLine = true; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             filters = arrayOf(InputFilter.LengthFilter(8), InputFilter.AllCaps()); letterSpacing = 0.12f
         }
@@ -230,7 +230,7 @@ object Kit {
         val (dlg, box) = a.openSheet()
         head(a, box, "Tell OWO what you think")
         fun field(h: String, lines: Int) = EditText(a).apply {
-            hint = h; setTextColor(Pal.navy); textSize = 15f; background = shape(Pal.paleBlue, a.dp(16f))
+            hint = h; setTextColor(Pal.navy); setHintTextColor(Pal.ink2); textSize = 15f; background = shape(Pal.paleBlue, a.dp(16f))
             setPadding(a.dpi(16), a.dpi(13), a.dpi(16), a.dpi(13)); gravity = Gravity.TOP or Gravity.START
             if (lines == 1) isSingleLine = true else minLines = lines
             filters = arrayOf(InputFilter.LengthFilter(if (lines == 1) 120 else 1000))

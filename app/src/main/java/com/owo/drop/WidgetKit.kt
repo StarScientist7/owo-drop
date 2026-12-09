@@ -38,6 +38,7 @@ abstract class OwoWidget : AppWidgetProvider() {
 
     fun render(c: Context, m: AppWidgetManager, id: Int) {
         try {
+            Pal.sync(c)   // day or night widget, like the phone
             val o = m.getAppWidgetOptions(id)
             val port = c.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
             var wd = o.getInt(if (port) AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Night flight -->
+    <style name="Owo" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FF8F5A</item>
+        <item name="android:windowBackground">#FF0A1330</item>
+    </style>
+</resources>

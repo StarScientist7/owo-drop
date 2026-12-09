@@ -18,11 +18,11 @@ private fun Canvas.cloud(x: Float, y: Float, s: Float) {
 private fun Canvas.plane(x: Float, y: Float, s: Float) {
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     p.color = Pal.orange; drawRoundRect(RectF(x - 14 * s, y - 3.5f * s, x + 12 * s, y + 3.5f * s), 4 * s, 4 * s, p)   // body
-    p.color = Pal.rust; drawRect(x - 4 * s, y - 1f * s, x + 4 * s, y + 9 * s - 7 * s, p)
+    p.color = Pal.RUST; drawRect(x - 4 * s, y - 1f * s, x + 4 * s, y + 9 * s - 7 * s, p)
     drawRoundRect(RectF(x - 6 * s, y - 1 * s, x + 5 * s, y + 2 * s), 2 * s, 2 * s, p)                                    // wing
     val t = Path().apply { moveTo(x - 14 * s, y - 2 * s); lineTo(x - 18 * s, y - 9 * s); lineTo(x - 11 * s, y - 3 * s); close() }; drawPath(t, p)
-    p.color = Pal.white; drawCircle(x + 1 * s, y - 6 * s, 4 * s, p)                                                       // OWO
-    p.color = Pal.navy; drawRect(x + 12 * s, y - 6 * s, x + 13.5f * s, y + 6 * s, p)                                     // prop
+    p.color = Pal.WHITE; drawCircle(x + 1 * s, y - 6 * s, 4 * s, p)                                                       // OWO
+    p.color = Pal.NAVY; drawRect(x + 12 * s, y - 6 * s, x + 13.5f * s, y + 6 * s, p)                                     // prop
 }
 
 /** one tap straight to the code scanner */

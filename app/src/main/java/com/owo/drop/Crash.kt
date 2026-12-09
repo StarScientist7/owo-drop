@@ -9,7 +9,13 @@ import java.io.File
 
 /** Starts before anything else in the app, so a crash anywhere (screen, alarm, service) is caught. */
 class OwoApp : Application() {
-    override fun onCreate() { super.onCreate(); Crash.install(this) }
+    override fun onCreate() {
+        super.onCreate(); Crash.install(this)
+        // Fredoka (SIL OFL) for the wordmark and big titles
+        try { DISPLAY = android.graphics.Typeface.Builder(assets, "fonts/fredoka.ttf").setFontVariationSettings("'wght' 650").build() } catch (_: Exception) {}
+    }
+    /** the phone switched day/night: redraw the widgets to match */
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); try { Widgets.refresh(this) } catch (_: Exception) {} }
 }
 
 /**

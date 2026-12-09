@@ -5,7 +5,7 @@
 Part of the **OWO** family, alongside [OWO Planner](https://github.com/StarScientist7/owo-planner), [OWO TIK](https://github.com/StarScientist7/owo-tik), [OWO Buzz](https://github.com/StarScientist7/owo-buzz), [OWO Volt](https://github.com/StarScientist7/owo-volt), [OWO Sentinel](https://github.com/StarScientist7/owo-sentinel), and the desktop [OWO Match Centre](https://github.com/StarScientist7/DLS-match-centre).
 
 <p align="center">
-  <img src="docs/screens/home.png" width="40%">
+  <img src="docs/screens/home.png" width="40%">&nbsp;&nbsp;<img src="docs/screens/night.png" width="40%">
 </p>
 
 ## What it does
@@ -29,6 +29,7 @@ A little pilot in goggles and a red scarf flies around the sky on the home scree
 
 ### Also
 - **Widgets:** *Catch* (one tap opens the scanner) and *Data saved* (how much OWO DROP has moved without touching your bundle)
+- **Day flight / night flight:** follows your phone's light or dark mode (a starry night sky, with OWO's nav lights on)
 - **A short tour** on first open
 - **Updates itself:** when a new version is out, it offers it in the app. On free Wi-Fi it downloads it in the background, so installing is one tap
 - **Back up & restore** your stats to a new phone
@@ -52,6 +53,7 @@ JAVA_HOME=/path/to/jdk-17 ./gradlew assembleDebug
 
 ## Credits & notices
 
+- **Font:** [Fredoka](https://github.com/hafontia/Fredoka-One) by the Fredoka Project Authors (SIL Open Font Licence 1.1, see `app/src/main/assets/fonts/OFL.txt`).
 - **QR scanning:** [ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded) (Apache 2.0).
 
 ## Privacy

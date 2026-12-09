@@ -62,7 +62,7 @@ class Pilot(c: Context) : View(c) {
     private var z = 0f; private var zTo = 0f; private var farIn = 9f
     private var cloudDrift = 0f
     private val bodyShade = LinearGradient(0f, -6f, 0f, 6f, intArrayOf(0xFFFFB27D.toInt(), Pal.orange, 0xFFD9622B.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-    private val wingShade = LinearGradient(0f, -14f, 0f, -10f, intArrayOf(Pal.white, 0xFFD6E4EE.toInt()), null, Shader.TileMode.CLAMP)
+    private val wingShade = LinearGradient(0f, -14f, 0f, -10f, intArrayOf(Pal.WHITE, 0xFFD6E4EE.toInt()), null, Shader.TileMode.CLAMP)
     private val propShine = RadialGradient(21.2f, 0f, 10f, intArrayOf(0x66FFFFFF, 0x228AA3B5, 0x00000000), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
     private var throttle = 0.65f; private var throttleTo = 0.65f; private var throttleIn = 3f   // he takes it easy sometimes
     private var night = false
@@ -375,7 +375,7 @@ class Pilot(c: Context) : View(c) {
         if (mode == "out") drawWalker(cv, x + 32 * u * k, y + 10 * u * k)
         if (carrying && mode == "cruise") {
             val sw = sin(t * 3f) * 4 * u
-            p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f * u; p.color = Pal.navy
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f * u; p.color = Pal.NAVY
             cv.drawLine(x, y + 8 * u, x + sw, y + 20 * u, p)
             drawCrate(cv, RectF(x + sw - 7 * u, y + 20 * u, x + sw + 7 * u, y + 32 * u), chute = false)
         }
@@ -389,10 +389,10 @@ class Pilot(c: Context) : View(c) {
     }
 
     private fun bubble(cv: Canvas, s: String, bx0: Float, by: Float, alpha: Int) {
-        tp.textSize = 12.5f * u; tp.color = Pal.navy; tp.alpha = alpha
+        tp.textSize = 12.5f * u; tp.color = Pal.NAVY; tp.alpha = alpha
         val w = tp.measureText(s) + 18 * u; val h = 24 * u
         val bx = bx0.coerceIn(w / 2 + 4 * u, width - w / 2 - 4 * u)
-        p.style = Paint.Style.FILL; p.color = Pal.white; p.alpha = alpha
+        p.style = Paint.Style.FILL; p.color = Pal.WHITE; p.alpha = alpha
         cv.drawRoundRect(bx - w / 2, by - h, bx + w / 2, by, 12 * u, 12 * u, p)
         path.reset(); path.moveTo(bx0.coerceIn(bx - w / 2 + 10 * u, bx + w / 2 - 10 * u) - 5 * u, by - 1); path.lineTo(bx0.coerceIn(bx - w / 2 + 10 * u, bx + w / 2 - 10 * u), by + 6 * u); path.lineTo(bx0.coerceIn(bx - w / 2 + 10 * u, bx + w / 2 - 10 * u) + 5 * u, by - 1); path.close(); cv.drawPath(path, p)
         cv.drawText(s, bx, by - h / 2 + tp.textSize * 0.36f, tp)
@@ -412,7 +412,7 @@ class Pilot(c: Context) : View(c) {
             path.reset(); path.moveTo(-17f, -5.5f); path.quadTo(-24f, -7f + w1, -31f, -6f + w2); path.lineTo(-30.5f, -3.5f + w2); path.quadTo(-24f, -4.2f + w1, -17f, -3f); path.close(); cv.drawPath(path, p)
         }
         p.color = 0xFFE09460.toInt(); cv.drawRoundRect(-9f - b * 2f, 3f, 11f - b * 2f, 6.8f + abs(b) * 1.5f, 2f, 2f, p)   // lower wing (in shade)
-        p.color = Pal.rust
+        p.color = Pal.RUST
         path.reset(); path.moveTo(-25f, -3f); path.lineTo(-29.5f, -13f); path.lineTo(-23.5f, -13f); path.lineTo(-19f, -4f); path.close(); cv.drawPath(path, p)   // tail fin
         cv.drawRoundRect(-31f, -1.2f, -20f, 1.8f, 1.5f, 1.5f, p)                           // tailplane
         p.shader = bodyShade                                                                 // fuselage, lit from above
@@ -421,35 +421,35 @@ class Pilot(c: Context) : View(c) {
         p.shader = null
         if (abs(b) > 0.25f) { p.color = 0x55A8481A; cv.drawRoundRect(-18f, 2.5f, 14f, 6f, 3f, 3f, p) }      // belly shows in a bank
         p.color = 0x55FFFFFF; cv.drawRoundRect(-14f, -5.2f, 12f, -3.6f, 1f, 1f, p)                         // shine line
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.3f; p.color = Pal.navy; cv.drawLine(-17f, 1.5f, 12f, 1.5f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.3f; p.color = Pal.NAVY; cv.drawLine(-17f, 1.5f, 12f, 1.5f, p)
         // the pilot
         if (withPilot) drawHead(cv, -13.5f, -9.5f, 6.6f, mode == "nap")
         else { p.style = Paint.Style.FILL; p.color = 0x5514324A; cv.drawRoundRect(-19f, -8f, -8f, -5f, 2f, 2f, p) }   // empty seat
         // upper wing + struts
         val wx = b * 3f
         p.style = Paint.Style.FILL; p.shader = wingShade; cv.drawRoundRect(-6f + wx, -14f, 15f + wx, -10f, 2f, 2f, p); p.shader = null
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f; p.color = Pal.navy
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f; p.color = Pal.NAVY
         cv.drawLine(-2f + wx, -10f, -2f, -5.5f, p); cv.drawLine(11f + wx, -10f, 11f, -5.5f, p)
         // nose + propeller
-        p.style = Paint.Style.FILL; p.color = Pal.navy; cv.drawCircle(17f, 0f, 4.4f, p)
+        p.style = Paint.Style.FILL; p.color = Pal.NAVY; cv.drawCircle(17f, 0f, 4.4f, p)
         if (mode == "out" || mode == "nap" || !moving) { p.color = 0xFF8AA3B5.toInt(); cv.drawRoundRect(20f, -9f, 22.4f, 9f, 1.2f, 1.2f, p) }
         else {
             p.shader = propShine; cv.drawOval(19.2f, -10f, 23.2f, 10f, p); p.shader = null
             val hgt = 9f * abs(cos(spin)) + 1.5f; p.color = 0xFF8AA3B5.toInt(); cv.drawRoundRect(20f, -hgt, 22.4f, hgt, 1.2f, 1.2f, p)
         }
         // wheels
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f; p.color = Pal.navy; cv.drawLine(4f, 5f, 6f, 9.5f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f; p.color = Pal.NAVY; cv.drawLine(4f, 5f, 6f, 9.5f, p)
         p.style = Paint.Style.FILL; cv.drawCircle(6f, 10f, 2.6f, p)
         // night: navigation lights
-        if (night && moving) { p.color = if (((t * 2).toInt() % 2) == 0) 0xFFFF4D4D.toInt() else 0x55FF4D4D; cv.drawCircle(15f, -12f, 1.4f, p); p.color = 0xFF4DFF88.toInt(); cv.drawCircle(-5f, -12f, 1.4f, p) }
+        if ((night || Pal.dark) && moving) { p.color = if (((t * 2).toInt() % 2) == 0) 0xFFFF4D4D.toInt() else 0x55FF4D4D; cv.drawCircle(15f, -12f, 1.4f, p); p.color = 0xFF4DFF88.toInt(); cv.drawCircle(-5f, -12f, 1.4f, p) }
     }
 
     /** OWO's face: round O eyes, a w mouth, goggles up on the forehead */
     private fun drawHead(cv: Canvas, cx: Float, cy: Float, r: Float, asleep: Boolean, gogglesDown: Boolean = false) {
-        p.style = Paint.Style.FILL; p.color = Pal.white; cv.drawCircle(cx, cy, r, p)
+        p.style = Paint.Style.FILL; p.color = Pal.WHITE; cv.drawCircle(cx, cy, r, p)
         p.style = Paint.Style.STROKE; p.strokeWidth = 0.6f; p.color = 0x3314324A; cv.drawCircle(cx, cy, r, p)
         val ex = r * 0.34f; val ey = cy - r * 0.08f
-        p.color = Pal.navy
+        p.color = Pal.NAVY
         if (asleep) { p.strokeWidth = 1f; cv.drawLine(cx - ex * 1.6f, ey, cx - ex * 0.4f, ey, p); cv.drawLine(cx + ex * 0.4f, ey, cx + ex * 1.6f, ey, p) }
         else if (!gogglesDown) {
             val blink = (t % 4.3f) < 0.12f
@@ -463,10 +463,10 @@ class Pilot(c: Context) : View(c) {
         p.style = Paint.Style.FILL; p.color = 0x88FFB3A1.toInt(); cv.drawCircle(cx - r * 0.62f, cy + r * 0.25f, r * 0.15f, p); cv.drawCircle(cx + r * 0.72f, cy + r * 0.25f, r * 0.15f, p)
         // goggles
         val gy = if (gogglesDown) ey else cy - r * 0.62f
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f; p.color = Pal.navy; cv.drawLine(cx - r, gy, cx + r, gy, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f; p.color = Pal.NAVY; cv.drawLine(cx - r, gy, cx + r, gy, p)
         for (gx in floatArrayOf(cx - ex + r * 0.08f, cx + ex + r * 0.08f)) {
-            p.style = Paint.Style.FILL; p.color = Pal.skyMid; cv.drawCircle(gx, gy, r * 0.27f, p)
-            p.style = Paint.Style.STROKE; p.strokeWidth = 0.9f; p.color = Pal.navy; cv.drawCircle(gx, gy, r * 0.27f, p)
+            p.style = Paint.Style.FILL; p.color = Pal.SKYMID; cv.drawCircle(gx, gy, r * 0.27f, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 0.9f; p.color = Pal.NAVY; cv.drawCircle(gx, gy, r * 0.27f, p)
         }
     }
 
@@ -474,14 +474,14 @@ class Pilot(c: Context) : View(c) {
     private fun drawWalker(cv: Canvas, wx: Float, ground: Float) {
         cv.save(); cv.translate(wx, ground); cv.scale(u * k, u * k)
         val hop = if (modeT < 0.4f) -abs(sin(modeT * 8f)) * 4f else if (modeT > 3.0f) -abs(sin((modeT - 3f) * 8f)) * 4f else 0f
-        p.style = Paint.Style.FILL; p.color = Pal.navy; cv.drawOval(-5f, -2f + hop, -1f, 0.5f + hop, p); cv.drawOval(1f, -2f + hop, 5f, 0.5f + hop, p)
+        p.style = Paint.Style.FILL; p.color = Pal.NAVY; cv.drawOval(-5f, -2f + hop, -1f, 0.5f + hop, p); cv.drawOval(1f, -2f + hop, 5f, 0.5f + hop, p)
         p.color = 0xFFE5484D.toInt(); cv.drawRoundRect(-5f, -11f + hop, 5f, -8.6f + hop, 1.2f, 1.2f, p)
         val wiping = modeT in 0.6f..1.6f
         drawHead(cv, 0f, -9f + hop, 8f, false, gogglesDown = wiping)
         if (wiping) {   // a little cloth rubbing the goggles
             val wob = sin(modeT * 26f) * 2.5f
-            p.style = Paint.Style.FILL; p.color = Pal.white; cv.drawRoundRect(-3f + wob, -12f + hop, 3f + wob, -8f + hop, 1f, 1f, p)
-            p.style = Paint.Style.STROKE; p.strokeWidth = 0.5f; p.color = Pal.ink2; cv.drawRoundRect(-3f + wob, -12f + hop, 3f + wob, -8f + hop, 1f, 1f, p)
+            p.style = Paint.Style.FILL; p.color = Pal.WHITE; cv.drawRoundRect(-3f + wob, -12f + hop, 3f + wob, -8f + hop, 1f, 1f, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 0.5f; p.color = Pal.INK2; cv.drawRoundRect(-3f + wob, -12f + hop, 3f + wob, -8f + hop, 1f, 1f, p)
         }
         cv.restore()
     }
@@ -500,16 +500,16 @@ class Pilot(c: Context) : View(c) {
     }
 
     private fun drawBanner(cv: Canvas) {
-        tp.textSize = 15f * u; tp.color = Pal.navy
+        tp.textSize = 15f * u; tp.color = Pal.NAVY
         val tw = tp.measureText(bannerText) + 22 * u; val h = 25 * u
         val tail = x - face * 27 * u * k
         val near = tail - face * 16 * u; val far = near - face * tw
         val wave = sin(t * 9f) * 1.5f * u
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1f * u; p.color = Pal.navy; cv.drawLine(tail, y, near, y + wave, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1f * u; p.color = Pal.NAVY; cv.drawLine(tail, y, near, y + wave, p)
         val l = minOf(near, far); val r = maxOf(near, far)
-        p.style = Paint.Style.FILL; p.color = Pal.white
+        p.style = Paint.Style.FILL; p.color = Pal.WHITE
         path.reset(); path.moveTo(l, y - h / 2 + wave); path.lineTo(r, y - h / 2 - wave); path.lineTo(r, y + h / 2 - wave); path.lineTo(l, y + h / 2 + wave); path.close(); cv.drawPath(path, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * u; p.color = Pal.rust; cv.drawPath(path, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.6f * u; p.color = Pal.RUST; cv.drawPath(path, p)
         cv.drawText(bannerText, (l + r) / 2, y + tp.textSize * 0.36f, tp)
     }
 
@@ -528,13 +528,13 @@ class Pilot(c: Context) : View(c) {
     }
     private fun drawCloud(cv: Canvas, cx: Float, cy: Float, hw: Float) {
         p.style = Paint.Style.FILL; p.shader = null
-        p.color = 0x33A9C7DD; cv.drawOval(cx - hw * 0.9f, cy - 1 * u, cx + hw * 0.9f, cy + hw * 0.26f, p)   // soft underside
-        p.color = 0xF7FFFFFF.toInt()
+        p.color = if (Pal.dark) 0x33060B1E else 0x33A9C7DD; cv.drawOval(cx - hw * 0.9f, cy - 1 * u, cx + hw * 0.9f, cy + hw * 0.26f, p)   // soft underside
+        p.color = if (Pal.dark) 0xFF2E3C72.toInt() else 0xF7FFFFFF.toInt()   // moonlit at night
         cv.drawOval(cx - hw, cy - hw * 0.24f, cx + hw, cy + hw * 0.2f, p)
         cv.drawCircle(cx - hw * 0.3f, cy - hw * 0.24f, hw * 0.34f, p); cv.drawCircle(cx + hw * 0.28f, cy - hw * 0.16f, hw * 0.26f, p)
     }
     private fun drawCloud(cv: Canvas, cx: Float, cy: Float) {
-        p.style = Paint.Style.FILL; p.color = 0xF2FFFFFF.toInt()
+        p.style = Paint.Style.FILL; p.color = if (Pal.dark) 0xFF2E3C72.toInt() else 0xF2FFFFFF.toInt()
         cv.drawOval(cx - 40 * u, cy - 9 * u, cx + 40 * u, cy + 9 * u, p); cv.drawCircle(cx - 12 * u, cy - 9 * u, 13 * u, p); cv.drawCircle(cx + 12 * u, cy - 6 * u, 10 * u, p)
     }
 }
