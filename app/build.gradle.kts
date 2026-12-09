@@ -17,8 +17,8 @@ android {
         applicationId = "com.owo.drop"
         minSdk = 29          // Wi-Fi Direct groups with our own name/password need Android 10
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
     }
     signingConfigs {
         if (keyProps.containsKey("storeFile")) create("release") {
@@ -42,4 +42,5 @@ android {
 dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
+    implementation("androidx.core:core:1.9.0")   // the scanner needs ContextCompat/ActivityCompat (crashed without it)
 }
