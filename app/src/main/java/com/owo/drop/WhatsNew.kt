@@ -7,11 +7,10 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "1.0.1"
+    const val FOR = "1.0.2"
     val ITEMS: List<Pair<String, String>> = listOf(
-        "Scan a drop works again" to "Catch > Scan a drop could close the app. Fixed. OWO apologises with a full salute.",
-        "Sending counts too" to "Files you send now add to your \"dropped\" total, not just the ones you catch.",
-        "Fewer pop-ups" to "Little reminders now wait for the home screen instead of covering your drop code.")
+        "Double taps forgiven" to "Sharing files quickly one after another (or an excited double tap on Drop) no longer stops your drop. OWO now waits for his runway.",
+        "Tidier browser page" to "iPhones and laptops no longer see an empty \"Download all\" button, or an Android-only \"Get app\" box.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")
