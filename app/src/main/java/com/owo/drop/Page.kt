@@ -4,7 +4,7 @@ package com.owo.drop
 object Page {
     val html = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>OWO DROP</title>
-<style>
+<style>[hidden]{display:none!important}
 *{box-sizing:border-box}body{margin:0;font:15px/1.4 -apple-system,system-ui,Roboto,sans-serif;color:#14324A;background:#F4F8FB}
 .hero{background:linear-gradient(180deg,#7FC4F0,#BFE3F7);padding:26px 20px 24px}
 .hero b.l{display:block;font-size:24px;font-weight:800;letter-spacing:.5px}.hero p{margin:6px 0 0;font-size:16px}

@@ -61,7 +61,7 @@ class DropService : Service() {
 
     private fun startHost(mode: String) {
         Hub.mode = mode
-        if (host != null && Hub.net != null) { Hub.changed(); return }    // already open: just switch mode (more files added, etc.)
+        if (host != null) { Hub.changed(); return }    // already open, or still opening: just switch mode (more files added, a quick second share, a double tap)
         Hub.error = ""; Hub.status = "Opening your drop network…"; Hub.changed()
         val h = Host(this); host = h
         h.start { net, err ->
