@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="w_catch_desc">One tap to catch files from a friend</string>
+    <string name="w_saved_desc">How much you\'ve moved with zero data</string>
+</resources>

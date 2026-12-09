@@ -1,0 +1,643 @@
+package com.owo.drop
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
+import android.provider.Settings
+import android.telephony.TelephonyManager
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.journeyapps.barcodescanner.ScanOptions
+import java.util.Locale
+
+class MainActivity : Activity() {
+    private lateinit var root: SkyView
+    private var screen = "home"          // home, drop, catch, catchhost, joining, sheet, catching, sending
+    private var dyn: LinearLayout? = null // the part of the screen that refreshes with progress
+    private var owo: Pilot? = null
+    private var step2 = false
+    private val qrCache = HashMap<String, Bitmap>()
+    private val shownOffers = HashSet<String>()
+    private var afterPick: String = "drop" // what picked files are for: "drop" (share) or "send" (to a phone in catch mode)
+    private var afterPerms: (() -> Unit)? = null
+    private val listener = { refresh() }
+    private var landedShown = false
+    private var scroll: ScrollView? = null
+    private var dropCardV: View? = null; private var catchCardV: View? = null; private var partyV: View? = null; private var toolsV: View? = null
+    private var updSlot: FrameLayout? = null
+    private var wasWelcomed = false
+    companion object { private var firstRun: Boolean? = null }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        window.statusBarColor = Color.TRANSPARENT
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        root = SkyView(this); setContentView(root)
+        screen = when (Hub.mode) { "drop" -> "drop"; "catch" -> "catchhost"; "party" -> "party"; "join" -> if (DropService.joinedInfo?.optString("mode") == "party") "partyguest" else "joining"; else -> "home" }
+        if (firstRun == null) firstRun = !Tour.welcomed(this)   // once per app session: a rebuilt screen is not a "second launch"
+        wasWelcomed = firstRun == false
+        show(screen)
+        handle(intent)
+        if (screen == "home") root.postDelayed({ if (screen == "home" && !isFinishing) welcomeOrTip() }, 900)
+    }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
+    override fun onResume() {
+        super.onResume(); Hub.listen(listener); refresh()
+        Updater.resume(this); Love.onReply = { Kit.reply(this, it) }; Love.resume(this)
+        if (screen == "home") nudges()
+        Updater.check(this, Kit.REPO, false) { r -> updStrip(); if (screen == "home") r?.let { offerUpdate(it) } }
+    }
+    override fun onPause() { Hub.unlisten(listener); Love.onReply = null; Love.pause(this); super.onPause() }
+
+    // ------------------------------------------------------------------ the OWO kit
+    /** one gentle thing at a time on Home: sorry-note after a crash, friend cheer, invite ask, or a tip ask */
+    private fun nudges() {
+        val v = root
+        if (Crash.unseen(this)) v.post { if (!isFinishing) Kit.crash(this) }
+        else if (Love.newFriends(this) > 0) v.post { if (!isFinishing) Kit.cheer(this) }
+        else if (wasWelcomed && Love.shouldAskInvite(this)) v.post { if (!isFinishing) Kit.inviteAsk(this) }
+        else if (wasWelcomed && !WhatsNew.shownNow && TipJar.due(this)) v.post { if (!isFinishing) Kit.tip(this) }
+    }
+    private fun offerUpdate(r: Updater.Release) = Kit.offerUpdate(this, r) { updStrip() }
+    private fun updStrip() {
+        val slot = updSlot ?: return
+        slot.removeAllViews()
+        val r = Updater.available(this) ?: return
+        slot.addView(Kit.updateStrip(this, r) { offerUpdate(r) }, FrameLayout.LayoutParams(-1, -2).apply { topMargin = dpi(10) })
+    }
+    private fun about() = Kit.about(this, onTour = { tour() }, onUpdate = { Kit.checkNow(this) { offerUpdate(it) } }, onShare = { Kit.share(this) })
+    /** first open: welcome + tour; later: What's new once after an update, or now and then a tip */
+    private fun welcomeOrTip() {
+        if (!Tour.welcomed(this)) { WhatsNew.mark(this); Tour.welcome(this, "OWO DROP") { tour() }; return }
+        if (WhatsNew.due(this)) { Kit.whatsNew(this); return }
+    }
+    private fun tour() {
+        if (screen != "home") show("home")
+        val sc = scroll ?: return
+        sc.post { sc.smoothScrollTo(0, 0); Tour.run(this, sc, listOf(
+            Stop("drop", "Pick photos, videos, apps or whole folders. OWO DROP opens its own little Wi-Fi: your friend scans the code and catches them. No data, no internet.", { listOfNotNull(dropCardV) }),
+            Stop("catch", "Getting files? Scan your friend's code. Or tap Let someone send to me, so even an iPhone or laptop can drop to you from its browser.", { listOfNotNull(catchCardV) }),
+            Stop("party drop", "At a party, wedding or class trip: everyone adds their pics to one album and gets everyone else's. No more \"send me the pics\".", { listOfNotNull(partyV) }),
+            Stop("share and  i ", "The paper plane shares OWO DROP with a friend. The  i  holds updates, back up, Support OWO and this tour again.", { listOfNotNull(toolsV) }))) }
+    }
+
+    // ------------------------------------------------------------------ entry points
+    private fun handle(i: Intent?) {
+        i ?: return
+        if (i.getStringExtra("owo_widget") == "catch") { i.removeExtra("owo_widget"); if (Hub.mode == "") { show("catch"); scan() }; return }
+        val uris = when (i.action) {
+            Intent.ACTION_SEND -> listOfNotNull(if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> (if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)).orEmpty()
+            else -> emptyList()
+        }
+        if (uris.isNotEmpty()) { i.action = null; picked(uris, "drop") }
+        val testParty = i.hasExtra("party")
+        if (BuildConfig.DEBUG && i.getBooleanExtra("testfiles", false)) { i.removeExtra("testfiles"); Thread {   // test hook: files made inside the test copy's own folder
+            val dir = java.io.File(getExternalFilesDir(null), "test").apply { mkdirs() }
+            val big = java.io.File(dir, "big-test.bin"); if (!big.exists()) big.outputStream().use { o -> val r = java.util.Random(7); val b = ByteArray(1 shl 20); repeat(60) { r.nextBytes(b); o.write(b) } }
+            val pic = java.io.File(dir, "sky photo.jpg"); if (!pic.exists()) pic.outputStream().use { o -> Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Pal.sky) }.compress(Bitmap.CompressFormat.JPEG, 90, o) }
+            val note = java.io.File(dir, "note.txt"); note.writeText("OWO DROP test note\n")
+            val us = listOf(big, pic, note).map { Uri.fromFile(it) }
+            runOnUiThread { if (testParty) root.postDelayed({ picked(us, "party") }, 4000) else picked(us, "drop") } }.start() }
+        if (BuildConfig.DEBUG) i.getStringExtra("party")?.let { name -> i.removeExtra("party"); Hub.partyName = name; needPerms { DropService.host(this, "party"); show("party") } }
+        if (BuildConfig.DEBUG) i.getStringExtra("join")?.let { i.removeExtra("join"); scanned(it) }   // test hook: skip the camera
+    }
+
+    @Deprecated("Activity result") override fun onActivityResult(r: Int, code: Int, data: Intent?) {
+        if (Kit.backupResult(this, r, code == RESULT_OK, data?.data) { show("home") }) return
+        super.onActivityResult(r, code, data)
+        if (code != RESULT_OK || data == null) return
+        when (r) {
+            12 -> picked(data.clipData?.let { cd -> (0 until cd.itemCount).map { cd.getItemAt(it).uri } } ?: listOfNotNull(data.data), "party")
+            10, 11 -> picked(data.clipData?.let { cd -> (0 until cd.itemCount).map { cd.getItemAt(it).uri } } ?: listOfNotNull(data.data), afterPick)
+            30 -> data.getStringExtra("SCAN_RESULT")?.let { scanned(it) }
+        }
+    }
+
+    private fun picked(uris: List<Uri>, forWhat: String) {
+        if (uris.isEmpty()) return
+        if (forWhat == "send") { show("sending"); DropService.running?.sendNow(uris); return }
+        if (forWhat == "party") { DropService.running?.partyAdd(uris); return }
+        val items = Server(this, {}, {}).describe(uris)
+        Hub.items = (Hub.items + items).distinctBy { it.uri }
+        needPerms { if (wifiOn()) { DropService.host(this, "drop"); step2 = false; show("drop") } }
+    }
+
+    private fun scanned(qr: String) {
+        val w = Hub.parseWifi(qr)
+        when {
+            w == null && qr.startsWith("http://${NetUtil.GO_IP}") -> say("That's step 2, for iPhones. Scan the first code instead.")
+            w == null || !w.first.startsWith("DIRECT-") || !w.first.contains("OWO") -> say("That's not an OWO DROP code.")
+            else -> needPerms { if (wifiOn()) { landedShown = false; DropService.join(this, w.first, w.second); show("joining") } }
+        }
+    }
+
+    private fun pickParty() {
+        val i = Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+        try { startActivityForResult(i, 12) } catch (_: Exception) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")); addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 12)
+        }
+    }
+
+    private fun startParty() {
+        val first = NetUtil.deviceName(this).substringBefore(' ').substringBefore('\'').take(14)
+        val box = android.widget.EditText(this).apply { setText("$first's party"); setSelectAllOnFocus(true); setSingleLine(); setPadding(dpi(20), dpi(14), dpi(20), dpi(14)) }
+        AlertDialog.Builder(this).setTitle("Name your party").setMessage("Friends see this name. Their pics land in Pictures › OWO DROP › (this name).")
+            .setView(box).setPositiveButton("Start the party") { _, _ ->
+                Hub.partyName = Saver.clean(box.text.toString().trim().ifBlank { "Party" }).take(40)
+                needPerms { if (wifiOn()) { DropService.host(this, "party"); step2 = false; show("party") } }
+            }.setNegativeButton("Not now", null).show()
+    }
+
+    private fun pick(forWhat: String) {
+        afterPick = forWhat
+        val v = col(18, 6, 18, 6)
+        val d = AlertDialog.Builder(this).setView(v).create()
+        fun opt(title: String, sub: String, go: () -> Unit) = v.addView(Button(this).apply {
+            text = "$title\n$sub"; isAllCaps = false; textSize = 15f; setTextColor(Pal.navy); gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            background = round(Pal.paleBlue, 18f); setPadding(dpi(16), dpi(12), dpi(16), dpi(12)); stateListAnimator = null
+            setOnClickListener { d.dismiss(); go() }
+        }, lp(-1, -2).apply { topMargin = dpi(10) })
+        v.addView(text("What are you dropping?", 20f, Pal.navy, HEAD).apply { setPadding(dpi(4), dpi(10), 0, 0) })
+        opt("Photos & videos", "From your gallery") {
+            val i = Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+            try { startActivityForResult(i, 10) } catch (_: Exception) { files() }
+        }
+        opt("Files", "Documents, music, APKs, anything") { files() }
+        v.addView(View(this), lp(1, dpi(12)))
+        d.show()
+    }
+    private fun files() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 11)
+
+    private fun scan() {
+        val o = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the code on their screen")
+            .setBeepEnabled(false).setOrientationLocked(true).setCaptureActivity(Scan::class.java)
+        startActivityForResult(o.createScanIntent(this), 30)
+    }
+
+    // ------------------------------------------------------------------ permissions and Wi-Fi
+    private fun needPerms(then: () -> Unit) {
+        val want = mutableListOf(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) want += Manifest.permission.POST_NOTIFICATIONS
+        val missing = want.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) { then(); return }
+        afterPerms = then; requestPermissions(missing.toTypedArray(), 40)
+    }
+    override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) {
+        if (r != 40) return
+        val wifiPerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        if (checkSelfPermission(wifiPerm) == PackageManager.PERMISSION_GRANTED) afterPerms?.invoke()
+        else say("OWO DROP needs \"Nearby devices\" to open its own little network. It never uses your location.")
+        afterPerms = null
+    }
+    private fun wifiOn(): Boolean {
+        if (getSystemService(WifiManager::class.java).isWifiEnabled) return true
+        AlertDialog.Builder(this).setTitle("Switch Wi-Fi on").setMessage("OWO DROP makes its own network, so Wi-Fi just needs to be on. You don't have to connect to anything.")
+            .setPositiveButton("Open Wi-Fi") { _, _ -> startActivity(Intent(Settings.Panel.ACTION_WIFI)) }.setNegativeButton("Not now", null).show()
+        return false
+    }
+
+    // ------------------------------------------------------------------ screens
+    private fun show(s: String) {
+        screen = s; root.removeAllViews(); dyn = null; owo = null
+        root.night(s == "party" || s == "partyguest")
+        window.apply { if (s == "home" || s == "catch") clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        val page = col(22, 0, 22, 28)
+        val scroll = ScrollView(this).also { this.scroll = it }.apply { isFillViewport = true; addView(page); setOnApplyWindowInsetsListener { v, ins -> v.setPadding(0, ins.systemWindowInsetTop + dpi(14), 0, ins.systemWindowInsetBottom); ins } }
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        when (s) {
+            "home" -> home(page)
+            "drop" -> { bar(page, "Drop zone"); strip(page, 104); dyn(page) }
+            "catchhost" -> { bar(page, "Catch"); strip(page, 104); dyn(page) }
+            "catch" -> catchMenu(page)
+            "party", "partyguest" -> { bar(page, Hub.partyName.ifBlank { "Party Drop" }, light = true); strip(page, 104); owo?.party = true; owo?.partyName = Hub.partyName; dyn(page) }
+            else -> { bar(page, when (s) { "joining" -> "Catch"; "sending" -> "Drop"; else -> "Catch" }); strip(page, 170); dyn(page) }
+        }
+        refresh()
+    }
+    /** OWO's own sky strip (kept outside the refreshing part so he never restarts) */
+    private fun strip(page: LinearLayout, h: Int) { owo = Pilot(this).also { page.addView(it, lp(-1, dpi(h))) } }
+    private fun dyn(page: LinearLayout) { dyn = col(0, 0, 0, 0).also { page.addView(it, lp(-1, -2)) } }
+
+    private fun home(page: LinearLayout) {
+        val top = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        top.addView(text("OWO DROP", 27f, Pal.navy, HEAD), LinearLayout.LayoutParams(0, -2, 1f))
+        val moved = Stats.total(this)
+        if (moved > 0) top.addView(text("${mb(moved)} dropped", 13f, Pal.navy, MED).apply { background = round(Pal.white, 99f); setPadding(dpi(12), dpi(7), dpi(12), dpi(7)) }, lp(-2, -2).apply { marginEnd = dpi(8) })
+        val tools = row()
+        fun roundBtn(icon: String, what: String, go: () -> Unit) = FrameLayout(this).apply {
+            background = round(Pal.glass, 99f); isClickable = true; contentDescription = what
+            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22000000), null, round(Color.BLACK, 99f))
+            addView(Icon(context, icon, Pal.navy, 21), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)); setOnClickListener { go() }
+        }
+        tools.addView(roundBtn("plane", "Share OWO DROP with a friend") { Tour.used(this, "share"); Kit.share(this) }, lp(dpi(42), dpi(42)).apply { marginEnd = dpi(8) })
+        tools.addView(roundBtn("info", "About, updates and support") { about() }, lp(dpi(42), dpi(42)))
+        top.addView(tools); toolsV = tools
+        page.addView(top)
+        updSlot = FrameLayout(this).also { page.addView(it, lp(-1, -2)) }; updStrip()
+        val skyBox = View(this).also { page.addView(it, lp(-1, dpi(230))) }
+        val grid = row()
+        val dropCard = bigCard("Drop", "Send files", "up", Pal.navy, Pal.white) { pick("drop") }
+        val catchCard = bigCard("Catch", "Receive files", "down", Pal.white, Pal.navy) { show("catch") }
+        dropCardV = dropCard; catchCardV = catchCard
+        grid.addView(dropCard, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(6) })
+        grid.addView(catchCard, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(6) })
+        page.addView(grid)
+        // OWO flies over the whole Home screen: the sky box is his stage, the two card tops are his landing pads
+        owo = Pilot(this).also { pl ->
+            pl.scene({ rectIn(pl, skyBox) }, { listOfNotNull(rectIn(pl, dropCard), rectIn(pl, catchCard)) })
+            if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) pl.demo = true
+            root.addView(pl, FrameLayout.LayoutParams(-1, -1))
+        }
+        val party = row().apply {
+            gravity = Gravity.CENTER_VERTICAL; background = round(Pal.rust, 22f); setPadding(dpi(18), dpi(15), dpi(14), dpi(15))
+            addView(Icon(context, "camera", Pal.white), lp(-2, -2).apply { marginEnd = dpi(14) })
+            addView(col(0, 0, 0, 0).apply {
+                addView(text("Party Drop", 19f, Pal.white, HEAD)); addView(text("Everyone's pics, one album, no data", 13f, 0xEEFFFFFF.toInt()))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Icon(context, "next", Pal.white, 18))
+            isClickable = true; contentDescription = "Party Drop. Everyone's pics, one album, no data"
+            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), null, round(Color.BLACK, 22f))
+            setOnClickListener { startParty() }
+        }
+        page.addView(party, lp(-1, -2).apply { topMargin = dpi(12) }); partyV = party
+        val rec = Stats.recent(this)
+        if (rec.length() > 0) {
+            val card = card(Pal.glass).apply { setPadding(dpi(16), dpi(14), dpi(16), dpi(8)) }
+            card.addView(text("LANDED RECENTLY", 11f, Pal.ink2, MED).apply { letterSpacing = 0.12f })
+            for (i in 0 until minOf(rec.length(), 3)) {
+                val e = rec.getJSONObject(i)
+                val secs = e.optLong("s")
+                card.addView(fileRow(e.optString("l"), "from ${e.optString("f")} · ${mb(e.optLong("b"))}" + (if (secs > 0) " · $secs s" else ""), null, -1f, null))
+            }
+            page.addView(card, lp(-1, -2).apply { topMargin = dpi(16) })
+        }
+        page.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        page.addView(text(footer(), 15f, Pal.brown, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(22), 0, 0) })
+    }
+
+    private fun catchMenu(page: LinearLayout) {
+        bar(page, "Catch")
+        page.addView(bigCard("Scan a drop", "Point at the code on their screen", "camera", Pal.navy, Pal.white, wide = true) { scan() }, lp(-1, -2).apply { topMargin = dpi(10) })
+        page.addView(bigCard("Let someone send to me", "Shows a code for iPhones, laptops and phones", "qr", Pal.white, Pal.navy, wide = true) {
+            needPerms { if (wifiOn()) { DropService.host(this, "catch"); step2 = false; show("catchhost") } }
+        }, lp(-1, -2).apply { topMargin = dpi(12) })
+        owo = Pilot(this).also { page.addView(it, lp(-1, dpi(190)).apply { topMargin = dpi(20) }) }
+        page.addView(text("Nothing lands without your yes.", 14f, Pal.ink2).apply { gravity = Gravity.CENTER })
+    }
+
+    /** redraws the moving parts of the current screen */
+    private fun refresh() {
+        if (Hub.error.isNotEmpty()) {
+            val e = Hub.error; Hub.error = ""
+            AlertDialog.Builder(this).setMessage(e).setPositiveButton("OK", null).show()
+            if (screen != "home" && Hub.mode == "") show("home")
+            return
+        }
+        offers()
+        val d = dyn ?: return
+        if (Hub.mode == "" && screen in listOf("drop", "catchhost", "joining", "party", "partyguest") && Hub.status == "") { show("home"); return }
+        if (screen == "joining" && Hub.status == "joined") {
+            val info = DropService.joinedInfo
+            if (info?.optString("mode") == "party") { Hub.status = ""; show("partyguest"); return }
+            if (info?.optString("mode") == "catch" || info?.optJSONArray("files")?.length() == 0) { show("sending"); pick("send"); return }
+            show("sheet"); return
+        }
+        if (screen == "joining" && (Hub.status == "landed" || Hub.status == "partial")) { show("catching"); return }
+        d.removeAllViews()
+        val active = Hub.xfers.any { it.state == "go" }
+        owo?.carry(active, ((DropService.running?.speed ?: 0.0) / (20.0 * 1048576)).toFloat())
+        when (screen) {
+            "drop", "catchhost" -> hostView(d)
+            "party", "partyguest" -> partyView(d, screen == "party")
+            "joining" -> waitView(d, Hub.status.ifBlank { "Joining the drop…" })
+            "sheet" -> sheetView(d)
+            "catching" -> moveView(d, true)
+            "sending" -> moveView(d, false)
+        }
+    }
+
+    private fun hostView(d: LinearLayout) {
+        val net = Hub.net
+        val catching = screen == "catchhost"
+        if (net == null) { waitView(d, Hub.status.ifBlank { "Opening your drop network…" }); return }
+        val qrCard = card(Pal.white).apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dpi(20), dpi(20), dpi(20), dpi(18)) }
+        val code = if (step2) net.url else net.wifiQr
+        qrCard.addView(ImageView(this).apply { setImageBitmap(qr(code)); background = round(Pal.white, 18f, Pal.orange, 3f); setPadding(dpi(8), dpi(8), dpi(8), dpi(8))
+            contentDescription = if (step2) "Code that opens the drop page" else "Code to join the drop network" }, lp(dpi(212), dpi(212)))
+        qrCard.addView(text(if (step2) "Step 2: open the drop" else if (catching) "Scan to send to me" else "Scan to catch", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+        qrCard.addView(text(if (step2) "Or type ${net.url.removePrefix("http://")} in the browser" else "Network: ${net.ssid}", 13f, Pal.ink2).apply { gravity = Gravity.CENTER })
+        val tips = row().apply { setPadding(0, dpi(14), 0, 0) }
+        tips.addView(tip("Has OWO DROP", "Tap Catch, scan, done.", Pal.paleBlue), LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dpi(5) })
+        tips.addView(tip("iPhone or laptop", "Scan with the camera, join, then scan step 2.", Pal.palePeach), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(5) })
+        qrCard.addView(tips, lp(-1, -2))
+        qrCard.addView(pill(if (step2) "Back to step 1" else "Show step 2 code (iPhone, laptop)", Pal.navy, Pal.paleBlue) { step2 = !step2; refresh() }, lp(-1, dpi(48)).apply { topMargin = dpi(12) })
+        d.addView(qrCard, lp(-1, -2).apply { topMargin = dpi(14) })
+        d.addView(speedCard(net), lp(-1, -2).apply { topMargin = dpi(12) })
+        val xs = Hub.xfers.filter { !catching || it.incoming }.reversed()
+        val list = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(6)) }
+        if (xs.isEmpty() && !catching) {
+            list.addView(text("${Hub.items.size} ${if (Hub.items.size == 1) "file" else "files"} ready · ${mb(Hub.items.sumOf { it.size.coerceAtLeast(0) })}", 15f, Pal.navy, MED))
+            Hub.items.take(4).forEach { list.addView(text("• " + it.name, 13f, Pal.ink2).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
+            if (Hub.items.size > 4) list.addView(text("…and ${Hub.items.size - 4} more", 13f, Pal.ink2))
+            list.addView(pill("Add more", Pal.navy, Pal.white) { pick("drop") }, lp(-1, dpi(44)).apply { topMargin = dpi(10); bottomMargin = dpi(8) })
+        } else if (xs.isEmpty()) {
+            list.addView(text("Nothing yet. When someone sends, you'll be asked first.", 14f, Pal.ink2).apply { setPadding(0, 0, 0, dpi(8)) })
+        } else xs.take(30).forEach { list.addView(xRow(it)) }
+        d.addView(list, lp(-1, -2).apply { topMargin = dpi(12) })
+        d.addView(pill(if (catching) "Stop catching" else "Stop dropping", Pal.white, Pal.rust) { stopHost() }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+    }
+
+    // ------------------------------------------------------------------ Party Drop
+    private class PicV(val key: String, val id: Int, val from: String, val mime: String, val load: () -> Bitmap?)
+
+    private fun partyView(d: LinearLayout, host: Boolean) {
+        val W = Pal.white; val dim = 0xCCFFFFFF.toInt(); val glassD = 0x22FFFFFF
+        val info = DropService.joinedInfo
+        if (host && Hub.net == null) { partyWait(d, Hub.status.ifBlank { "Opening the party network…" }); return }
+        if (!host && info == null) { partyWait(d, "Joining the party…"); return }
+        val me = NetUtil.deviceName(this)
+        val pics: List<PicV> = if (host) Hub.album.map { p -> PicV("h${p.id}", p.id, p.from, p.mime) { p.uri?.let { u -> Thumbs.local(this, u, p.mime) } } }
+            else info!!.optJSONArray("album")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { j -> val id = j.optInt("id"); PicV("g$id", id, j.optString("from").let { f -> if (f == me) "You" else f }, j.optString("mime")) { Catcher.thumb(DropService.running?.joinNet(), id) } } } }.orEmpty()
+        val friends = if (host) Hub.friendsIn() else info!!.optInt("friends")
+        // stats
+        val stats = row()
+        fun tile(n: String, l: String) = col(8, 10, 8, 10).apply { background = round(glassD, 16f); gravity = Gravity.CENTER_HORIZONTAL
+            addView(text(n, 22f, W, HEAD).apply { gravity = Gravity.CENTER }); addView(text(l, 11f, dim).apply { gravity = Gravity.CENTER }) }
+        stats.addView(tile("$friends", if (friends == 1) "friend in" else "friends in"), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(4) })
+        stats.addView(tile("${pics.size}", "pics and clips"), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(4); marginEnd = dpi(4) })
+        stats.addView(tile("0 MB", "data used"), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(4) })
+        d.addView(stats, lp(-1, -2).apply { topMargin = dpi(8) })
+        // who added what
+        if (pics.isNotEmpty()) {
+            val chips = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+            val cr = row()
+            pics.groupingBy { it.from }.eachCount().entries.sortedByDescending { it.value }.forEach { (who, n) ->
+                cr.addView(text("$who · $n", 12f, if (who == "You") Pal.navy else W, MED).apply { background = round(if (who == "You") W else 0x2EFFFFFF, 99f); setPadding(dpi(11), dpi(6), dpi(11), dpi(6)) }, lp(-2, -2).apply { marginEnd = dpi(6) })
+            }
+            chips.addView(cr); d.addView(chips, lp(-1, -2).apply { topMargin = dpi(12) })
+        }
+        // the host shows the join code
+        if (host) Hub.net?.let { net ->
+            val c = row().apply { gravity = Gravity.CENTER_VERTICAL; background = round(W, 22f); setPadding(dpi(12), dpi(12), dpi(14), dpi(12)) }
+            c.addView(ImageView(this).apply { setImageBitmap(qr(if (step2) net.url else net.wifiQr)); contentDescription = "Code to join the party" }, lp(dpi(112), dpi(112)))
+            c.addView(col(12, 0, 0, 0).apply {
+                addView(text(if (step2) "Step 2: open the party" else "Friends scan to join", 16f, Pal.navy, HEAD))
+                addView(text(if (step2) net.url.removePrefix("http://") else "OWO DROP: Catch › Scan. iPhone: camera, then step 2.", 12f, Pal.ink2))
+                addView(text(if (step2) "Back to step 1" else "Show step 2", 13f, Pal.rust, MED).apply { setPadding(0, dpi(8), 0, dpi(4)); isClickable = true; setOnClickListener { step2 = !step2; refresh() } })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            d.addView(c, lp(-1, -2).apply { topMargin = dpi(12) })
+        }
+        // the album
+        if (pics.isEmpty()) d.addView(text(if (host) "The album is empty. Add yours, and get friends to scan the code." else "The album is empty. Be the first: tap Add mine.", 14f, dim).apply { gravity = Gravity.CENTER; setPadding(0, dpi(22), 0, dpi(10)) })
+        else {
+            val shown = pics.asReversed().take(24)
+            val grid = android.widget.GridLayout(this).apply { columnCount = 4 }
+            val cell = (resources.displayMetrics.widthPixels - dpi(44) - dpi(4) * 3) / 4
+            shown.forEachIndexed { i, pv ->
+                val last = i == shown.size - 1 && pics.size > shown.size
+                val v = FrameLayout(this).apply { background = round(if (pv.mime.startsWith("video")) 0xFF7FA6C9.toInt() else Pal.crate, 6f); clipToOutline = true }
+                Thumbs.get(pv.key, pv.load)?.let { b -> v.addView(ImageView(this).apply { setImageBitmap(b); scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(-1, -1)) }
+                if (last) v.addView(text("+${pics.size - shown.size + 1}", 16f, W, HEAD).apply { gravity = Gravity.CENTER; setBackgroundColor(0x8814324A.toInt()) }, FrameLayout.LayoutParams(-1, -1))
+                grid.addView(v, android.widget.GridLayout.LayoutParams().apply { width = cell; height = cell; setMargins(if (i % 4 == 0) 0 else dpi(4), if (i < 4) 0 else dpi(4), 0, 0) })
+            }
+            d.addView(grid, lp(-1, -2).apply { topMargin = dpi(14) })
+        }
+        // progress + buttons
+        val busy = DropService.running?.partyBusy ?: ""
+        val moving = Hub.xfers.filter { it.state == "go" }
+        val msg = when {
+            busy == "adding" -> "Adding yours… ${Hub.xfers.count { !it.incoming && it.state == "ok" }} done · %.1f MB/s".format((DropService.running?.speed ?: 0.0) / 1048576)
+            busy == "getting" -> "Getting the album… ${Hub.xfers.count { it.incoming && it.state == "ok" }} saved · %.1f MB/s".format((DropService.running?.speed ?: 0.0) / 1048576)
+            host && moving.isNotEmpty() -> "${moving.size} coming in · %.1f MB/s".format((DropService.running?.speed ?: 0.0) / 1048576)
+            Hub.status.startsWith("party:") -> Hub.status.removePrefix("party:")
+            else -> ""
+        }
+        if (msg.isNotEmpty()) d.addView(text(msg, 14f, W, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, 0) })
+        val b = row().apply { setPadding(0, dpi(16), 0, 0) }
+        b.addView(pill("Add mine", W, 0x2EFFFFFF) { if (busy.isEmpty()) pickParty() }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginEnd = dpi(6) })
+        if (host) b.addView(pill("End party", Pal.navy, W) { stopHost() }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginStart = dpi(6) })
+        else {
+            val left = pics.size - (DropService.running?.gotCount() ?: 0)
+            b.addView(pill(if (left > 0) "Get all $left" else "All caught up", Pal.navy, W) { if (busy.isEmpty() && left > 0) DropService.running?.partyGetAll() }, LinearLayout.LayoutParams(0, dpi(52), 2f).apply { marginStart = dpi(6) })
+        }
+        d.addView(b, lp(-1, -2))
+        d.addView(text(if (host) "Up to about 8 phones can join at once." else "Pics land in Pictures › OWO DROP › ${Hub.partyName}", 12f, dim).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+        d.addView(text("No more \"send me the pics\" in the group chat.", 15f, W, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(18), 0, 0) })
+    }
+    private fun partyWait(d: LinearLayout, msg: String) {
+        d.addView(ProgressBar(this).apply { isIndeterminate = true }, lp(-1, dpi(36)).apply { topMargin = dpi(40) })
+        d.addView(text(msg, 17f, Pal.white, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+        d.addView(pill("Cancel", Pal.navy, Pal.white) { DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(50)).apply { topMargin = dpi(28) })
+    }
+
+    private fun speedCard(net: Hub.Net?): View {
+        val sp = DropService.running?.speed ?: 0.0
+        val xs = Hub.xfers
+        val peers = xs.filter { it.state == "go" }.map { it.peer }.distinct().size
+        val c = row().apply { gravity = Gravity.CENTER_VERTICAL; background = round(Pal.navy, 24f); setPadding(dpi(18), dpi(14), dpi(18), dpi(14)) }
+        val left = col(0, 0, 0, 0)
+        left.addView(text("%.1f MB/s".format(sp / 1048576), 27f, Pal.white, HEAD))
+        val done = xs.sumOf { it.done }; val total = xs.sumOf { it.size.coerceAtLeast(0) }
+        left.addView(text(if (xs.isEmpty()) "Waiting for the first catch" else "${if (peers > 0) "$peers moving · " else ""}${mb(done)} of ${mb(total)}", 13f, 0xCCFFFFFF.toInt()))
+        c.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+        if (net != null) c.addView(text(if (net.freq >= 4900) "5 GHz" else "2.4 GHz", 12f, Pal.navy, MED).apply { background = round(Pal.white, 99f); setPadding(dpi(10), dpi(5), dpi(10), dpi(5)) })
+        return c
+    }
+
+    private fun sheetView(d: LinearLayout) {
+        val info = DropService.joinedInfo ?: run { show("home"); return }
+        val files = info.optJSONArray("files") ?: return
+        val n = files.length(); var total = 0L; var kind = ""
+        for (i in 0 until n) files.getJSONObject(i).let { total += it.optLong("size").coerceAtLeast(0); val m = it.optString("mime").substringBefore('/'); kind = if (i == 0) m else if (kind == m) m else "mix" }
+        val what = when (kind) { "image" -> if (n == 1) "a photo" else "$n photos"; "video" -> if (n == 1) "a video" else "$n videos"; "audio" -> if (n == 1) "a song" else "$n songs"; else -> if (n == 1) "a file" else "$n files" }
+        val c = card(Pal.white).apply { setPadding(dpi(22), dpi(22), dpi(22), dpi(22)) }
+        c.addView(text("${Hub.peerName} wants to drop $what", 22f, Pal.navy, HEAD))
+        c.addView(text("${mb(total)} · about ${maxOf(1, (total / (18L * 1048576)).toInt())} s · no data", 14f, Pal.ink2).apply { setPadding(0, dpi(4), 0, 0) })
+        val names = col(0, dpi(10), 0, 0)
+        for (i in 0 until minOf(n, 5)) names.addView(text("• " + files.getJSONObject(i).optString("name"), 13f, Pal.ink2).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+        if (n > 5) names.addView(text("…and ${n - 5} more", 13f, Pal.ink2))
+        c.addView(names)
+        val b = row().apply { setPadding(0, dpi(18), 0, 0) }
+        b.addView(pill("No thanks", Pal.navy, 0xFFF0F4F7.toInt()) { DropService.stop(this); show("home") }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginEnd = dpi(6) })
+        b.addView(pill("Catch them", Pal.white, Pal.navy) { show("catching"); DropService.running?.catchNow() }, LinearLayout.LayoutParams(0, dpi(52), 2f).apply { marginStart = dpi(6) })
+        c.addView(b, lp(-1, -2))
+        c.addView(text("Nothing lands without your yes.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+        d.addView(c, lp(-1, -2))
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("autocatch", false)) { intent.removeExtra("autocatch"); d.post { show("catching"); DropService.running?.catchNow() } }
+    }
+
+    private fun moveView(d: LinearLayout, incoming: Boolean) {
+        val st = Hub.status
+        val finished = st == "landed" || st == "partial" || st.startsWith("sent:")
+        if (finished && !landedShown) { landedShown = true; owo?.victory(); if (Hub.xfers.any { it.state == "ok" }) { TipJar.happy(this); Love.saved(this) } }
+        val title = when {
+            st == "landed" -> "All landed!"
+            st == "partial" -> "Some didn't make it"
+            st.startsWith("sent:") -> st.removePrefix("sent:")
+            incoming -> "Catching from ${Hub.peerName}"
+            else -> st.ifBlank { "Pick what to drop to ${Hub.peerName}" }
+        }
+        d.addView(text(title, 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dpi(12)) })
+        d.addView(speedCard(null))
+        val list = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(6)) }
+        Hub.xfers.filter { it.incoming == incoming }.take(60).forEach { list.addView(xRow(it)) }
+        if (list.childCount > 0) d.addView(list, lp(-1, -2).apply { topMargin = dpi(12) })
+        if (finished) {
+            val b = row().apply { setPadding(0, dpi(16), 0, 0) }
+            val first = Hub.xfers.firstOrNull { it.incoming && it.uri != null }
+            if (incoming && first != null) b.addView(pill("Open", Pal.navy, Pal.white) { openLanded(first) }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginEnd = dpi(6) })
+            b.addView(pill("Done", Pal.white, Pal.navy) { Hub.reset(); show("home") }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginStart = dpi(6) })
+            d.addView(b, lp(-1, -2))
+            if (incoming) d.addView(text("Saved in Pictures, Movies, Music or Download › OWO DROP", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0) })
+        } else d.addView(pill("Stop", Pal.white, Pal.rust) { DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+    }
+
+    private fun waitView(d: LinearLayout, msg: String) {
+        d.addView(ProgressBar(this).apply { isIndeterminate = true }, lp(-1, dpi(36)))
+        d.addView(text(msg, 17f, Pal.navy, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+        d.addView(pill("Cancel", Pal.navy, Pal.white) { DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(50)).apply { topMargin = dpi(28) })
+    }
+
+    private fun openLanded(x: Hub.Xfer) {
+        try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(x.uri, x.mime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+        catch (_: Exception) { say("Find it in your gallery or Files app, in the OWO DROP folder.") }
+    }
+
+    private fun stopHost() {
+        val moving = Hub.xfers.any { it.state == "go" }
+        val party = screen == "party"
+        fun go() {
+            val saved = Hub.album.count { it.from != "You" }; val name = Hub.partyName
+            DropService.stop(this); Hub.reset(); Thumbs.clear(); show("home")
+            if (party) say(if (saved > 0) "Party saved! $saved pics from friends are in Pictures › OWO DROP › $name" else "Party over. Thanks for flying OWO DROP.")
+        }
+        if (party && !moving) AlertDialog.Builder(this).setMessage("End the party? Friends can't add or get pics after this. Everything they sent stays on your phone.")
+            .setPositiveButton("End party") { _, _ -> go() }.setNegativeButton("Keep partying", null).show()
+        else if (!moving) go() else AlertDialog.Builder(this).setMessage("Files are still flying. Stop anyway?")
+            .setPositiveButton("Stop") { _, _ -> go() }.setNegativeButton("Keep going", null).show()
+    }
+
+    @Deprecated("back") override fun onBackPressed() {
+        if (Tour.back()) return
+        when (screen) {
+            "home" -> @Suppress("DEPRECATION") super.onBackPressed()
+            "drop", "catchhost", "party" -> stopHost()
+            "partyguest" -> AlertDialog.Builder(this).setMessage("Leave the party? You keep everything you already got.").setPositiveButton("Leave") { _, _ -> DropService.stop(this); Hub.reset(); show("home") }.setNegativeButton("Stay", null).show()
+            "catch" -> show("home")
+            else -> if (Hub.xfers.any { it.state == "go" }) moveTaskToBack(true) else { DropService.stop(this); Hub.reset(); show("home") }
+        }
+    }
+
+    // someone asks to send to this phone
+    private fun offers() {
+        val o = Hub.offers.values.firstOrNull { it.state == "wait" && it.id !in shownOffers } ?: return
+        shownOffers += o.id
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("autoaccept", false)) { o.state = "yes"; Hub.changed(); return }   // test hook
+        val names = o.files.take(4).joinToString("\n") { "• " + it.first } + if (o.files.size > 4) "\n…and ${o.files.size - 4} more" else ""
+        AlertDialog.Builder(this)
+            .setTitle("${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}")
+            .setMessage("${mb(o.total)} · no data\n\n$names")
+            .setPositiveButton("Catch them") { _, _ -> o.state = "yes"; Hub.changed() }
+            .setNegativeButton("No thanks") { _, _ -> o.state = "no"; Hub.changed() }
+            .setCancelable(false).show()
+    }
+
+    // ------------------------------------------------------------------ little builders
+    private fun lp(w: Int, h: Int) = LinearLayout.LayoutParams(w, h)
+    private fun dpi(v: Int) = (this as android.content.Context).dpi(v)
+    private fun col(l: Int, t: Int, r: Int, b: Int) = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(l), dpi(t), dpi(r), dpi(b)) }
+    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    private fun card(bg: Int) = col(0, 0, 0, 0).apply { background = round(bg, 26f) }
+    private fun text(s: String, sp: Float, color: Int, tf: android.graphics.Typeface? = null) = TextView(this).apply {
+        text = s; textSize = sp; setTextColor(color); tf?.let { typeface = it }
+    }
+    private fun pill(s: String, fg: Int, bg: Int, go: () -> Unit) = Button(this).apply {
+        text = s; isAllCaps = false; textSize = 15f; setTextColor(fg); typeface = MED; background = round(bg, 99f); stateListAnimator = null
+        setOnClickListener { go() }
+    }
+    private fun tip(h: String, b: String, bg: Int) = col(12, 10, 12, 10).apply {
+        background = round(bg, 16f); addView(text(h, 13f, Pal.navy, HEAD)); addView(text(b, 12f, Pal.navy))
+    }
+    private fun bigCard(title: String, sub: String, icon: String, bg: Int, fg: Int, wide: Boolean = false, go: () -> Unit) = col(18, 20, 16, 20).apply {
+        background = round(bg, 26f); isClickable = true; isFocusable = true; contentDescription = "$title. $sub"
+        foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), null, round(Color.BLACK, 26f))
+        addView(Icon(context, icon, if (bg == Pal.white) Pal.rust else Pal.white, 30))
+        addView(text(title, if (wide) 21f else 25f, fg, HEAD).apply { setPadding(0, dpi(8), 0, 0) })
+        addView(text(sub, 13f, if (bg == Pal.white) Pal.ink2 else 0xDDFFFFFF.toInt()))
+        setOnClickListener { go() }
+    }
+    private fun bar(page: LinearLayout, title: String, light: Boolean = false) {
+        val r = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dpi(6)) }
+        r.addView(FrameLayout(this).apply {
+            background = round(if (light) 0x26FFFFFF else Pal.glass, 99f); isClickable = true; contentDescription = "Back"
+            addView(Icon(context, "back", if (light) Pal.white else Pal.navy, 22), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            @Suppress("DEPRECATION") setOnClickListener { onBackPressed() }
+        }, lp(dpi(44), dpi(44)))
+        r.addView(col(12, 0, 0, 0).apply {
+            addView(text(title, 24f, if (light) Pal.white else Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            if (light) addView(text("Party Drop", 12f, 0xCCFFFFFF.toInt()))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        page.addView(r)
+    }
+    private fun fileRow(name: String, sub: String, x: Hub.Xfer?, frac: Float, state: String?): View {
+        val r = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(6), 0, dpi(8)) }
+        r.addView(View(this).apply { background = round(if (x?.mime?.startsWith("image") == true) 0xFF8FB8DE.toInt() else Pal.crate, 9f) }, lp(dpi(34), dpi(34)).apply { marginEnd = dpi(12) })
+        val mid = col(0, 0, 0, 0)
+        mid.addView(text(name, 14f, Pal.navy, MED).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+        if (frac >= 0) {
+            val track = FrameLayout(this).apply { background = round(Pal.track, 3f) }
+            track.addView(View(this).apply { background = round(if (state == "ok") Pal.greenBar else if (state == "fail") Pal.rust else Pal.orange, 3f) },
+                FrameLayout.LayoutParams(0, -1).also { lpp -> track.post { lpp.width = (track.width * frac.coerceIn(0f, 1f)).toInt(); track.getChildAt(0)?.layoutParams = lpp } })
+            mid.addView(track, lp(-1, dpi(6)).apply { topMargin = dpi(6) })
+        } else mid.addView(text(sub, 12f, Pal.ink2))
+        r.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
+        if (state != null) r.addView(text(sub, 12f, if (state == "ok") Pal.green else if (state == "fail") Pal.rust else Pal.ink2, MED).apply { setPadding(dpi(10), 0, 0, 0) })
+        return r
+    }
+    private fun xRow(x: Hub.Xfer): View {
+        val f = if (x.size > 0) x.done.toFloat() / x.size else if (x.state == "ok") 1f else 0f
+        val sub = when (x.state) { "ok" -> "Landed"; "fail" -> "Missed"; else -> "${(f * 100).toInt()}%" }
+        return fileRow(x.name, sub, x, f, x.state)
+    }
+    private fun qr(s: String) = qrCache.getOrPut(s) {
+        val n = 600
+        val m = QRCodeWriter().encode(s, BarcodeFormat.QR_CODE, n, n, mapOf(EncodeHintType.MARGIN to 1, EncodeHintType.CHARACTER_SET to "UTF-8"))
+        val px = IntArray(n * n) { if (m[it % n, it / n]) Pal.navy else Pal.white }
+        Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888)
+    }
+    /** where view v sits, in overlay o's coordinates */
+    private fun rectIn(o: View, v: View): android.graphics.RectF? {
+        if (!v.isAttachedToWindow || v.width == 0) return null
+        val a = IntArray(2); val b = IntArray(2); v.getLocationInWindow(a); o.getLocationInWindow(b)
+        return android.graphics.RectF((a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat(), (a[0] - b[0] + v.width).toFloat(), (a[1] - b[1] + v.height).toFloat())
+    }
+    private fun say(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    /** data jokes only where data is costly */
+    private fun footer() = if (Region.dataCostly(this)) "Zero bars. Zero data. Zero problems." else "Your files, straight across. No cloud, no wait."
+}

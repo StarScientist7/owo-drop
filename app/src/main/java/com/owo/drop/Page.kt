@@ -1,0 +1,87 @@
+package com.owo.drop
+
+/** The page an iPhone or laptop sees after scanning: no app needed. Same Sky Drop look as the app. */
+object Page {
+    val html = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>OWO DROP</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.4 -apple-system,system-ui,Roboto,sans-serif;color:#14324A;background:#F4F8FB}
+.hero{background:linear-gradient(180deg,#7FC4F0,#BFE3F7);padding:26px 20px 24px}
+.hero b.l{display:block;font-size:24px;font-weight:800;letter-spacing:.5px}.hero p{margin:6px 0 0;font-size:16px}
+main{padding:16px;max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.btn{display:block;background:#14324A;color:#fff;border-radius:18px;padding:16px;text-align:center;font-weight:700;font-size:16px;text-decoration:none;border:0;width:100%}
+.list{background:#fff;border-radius:18px;padding:4px 14px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #E3EDF5}.row:last-child{border-bottom:0}
+.th{width:44px;height:44px;border-radius:10px;background:#D9A15B;flex:none;object-fit:cover}
+.nm{flex:1;min-width:0}.nm div{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nm small{color:#4A6275}
+.row a{font-weight:700;color:#C2410C;text-decoration:none;padding:10px 4px}
+.up{display:block;background:#fff;border:2px dashed #FF8A4C;border-radius:18px;padding:18px;text-align:center;cursor:pointer}
+.up b{display:block;font-size:16px}.up small{color:#4A6275}
+.bar{height:8px;border-radius:4px;background:#E3EDF5;margin-top:8px;overflow:hidden}.bar i{display:block;height:8px;background:#FF8A4C;width:0}
+.app{background:#FFF1E6;border-radius:18px;padding:14px 16px;display:flex;align-items:center;gap:12px}
+.app a{background:#C2410C;color:#fff;border-radius:999px;padding:10px 14px;font-weight:700;text-decoration:none;white-space:nowrap}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border-radius:16px;overflow:hidden}.grid a{display:block;aspect-ratio:1;background:#D9A15B}
+.grid img{width:100%;height:100%;object-fit:cover;display:block}.who{display:flex;flex-wrap:wrap;gap:6px}.who span{background:#fff;border-radius:99px;padding:5px 11px;font-size:13px;font-weight:600}
+#st{color:#4A6275;text-align:center;min-height:20px}.foot{color:#7A3E12;text-align:center;font-weight:600;margin:8px 0 24px}
+</style></head><body>
+<div class="hero"><b class="l">OWO DROP</b><p id="hi">Connecting…</p></div>
+<main>
+<a class="btn" id="all" href="/all.zip" hidden>Download all</a>
+<div class="list" id="list" hidden></div>
+<div class="who" id="who" hidden></div><div class="grid" id="grid" hidden></div>
+<label class="up" id="upl"><b id="upt">Send something back</b><small>Pick photos or files from this device</small>
+<input id="u" type="file" multiple hidden><div class="bar" id="bar" hidden><i id="bi"></i></div></label>
+<div id="st"></div>
+<div class="app" id="app" hidden><div style="flex:1"><b>On Android?</b> Get OWO DROP right here, no internet needed. It's faster with the app.</div><a href="/owo-drop.apk">Get app</a></div>
+<div class="foot">Straight from the phone next to you. No internet used.</div>
+</main>
+<script>
+const ${'$'}=id=>document.getElementById(id);
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const sz=n=>n<0?'':n>=1073741824?(n/1073741824).toFixed(1)+' GB':n>=1048576?(n/1048576).toFixed(0)+' MB':Math.max(1,n/1024).toFixed(0)+' KB';
+if(/Android/.test(navigator.userAgent)) ${'$'}('app').hidden=false;
+let isParty=false;
+function party(j){
+  isParty=true; const a=j.album||[]; const n=a.length;
+  ${'$'}('hi').innerHTML='<b>'+esc(j.party||'Party Drop')+'</b> · Party Drop<br>'+n+(n==1?' pic':' pics')+' so far. Add yours, get everyone\'s. No data used.';
+  ${'$'}('upt').textContent='Add mine'; ${'$'}('u').accept='image/*,video/*';
+  if(n){ ${'$'}('all').hidden=false; ${'$'}('all').href='/album.zip'; ${'$'}('all').textContent='Get all '+n+' ('+sz(a.reduce((s,p)=>s+Math.max(0,p.size),0))+')'; }
+  const by={}; a.forEach(p=>by[p.from]=(by[p.from]||0)+1);
+  ${'$'}('who').hidden=!n; ${'$'}('who').innerHTML=Object.keys(by).map(k=>'<span>'+esc(k)+' · '+by[k]+'</span>').join('');
+  const g=${'$'}('grid'); g.hidden=!n;
+  if(g.childElementCount!==n) g.innerHTML=a.slice().reverse().map(p=>'<a href="/a/'+p.id+'" download="'+esc(p.name)+'"><img loading="lazy" src="/at/'+p.id+'" alt="" onerror="this.remove()"></a>').join('');
+}
+function poll(){ fetch('/api/info').then(r=>r.json()).then(j=>{ if(j.mode==='party') party(j); }).catch(()=>{}); }
+fetch('/api/info').then(r=>r.json()).then(j=>{
+  if(j.mode==='party'){ party(j); setInterval(poll,4000); return; }
+  const n=j.files.length, who=esc(j.name);
+  if(j.mode==='catch'||!n){ ${'$'}('hi').innerHTML='Send files to <b>'+who+'</b>. They tap yes, and it lands. No data used.'; ${'$'}('upt').textContent='Send to '+j.name; return; }
+  const total=j.files.reduce((a,f)=>a+Math.max(0,f.size),0);
+  ${'$'}('hi').innerHTML='<b>'+who+'</b> dropped '+n+(n==1?' file':' files')+' for you ('+sz(total)+'). No data used, just tap.';
+  if(n>1){ ${'$'}('all').hidden=false; ${'$'}('all').textContent='Download all ('+sz(total)+')'; }
+  ${'$'}('list').hidden=false;
+  ${'$'}('list').innerHTML=j.files.map((f,i)=>'<div class="row">'+(/^(image|video)\//.test(f.mime)?'<img class="th" src="/t/'+i+'" alt="" onerror="this.removeAttribute(\'src\')">':'<div class="th"></div>')+
+    '<div class="nm"><div>'+esc(f.name)+'</div><small>'+sz(f.size)+'</small></div><a href="/f/'+i+'" download>Save</a></div>').join('');
+}).catch(()=>{ ${'$'}('hi').textContent='Lost the drop. Are you still on its Wi-Fi?'; });
+function guess(){const u=navigator.userAgent;return /iPhone/.test(u)?'an iPhone':/iPad/.test(u)?'an iPad':/Android/.test(u)?'an Android phone':'a laptop';}
+${'$'}('u').onchange=async()=>{
+  const fs=[...${'$'}('u').files]; if(!fs.length) return;
+  const st=${'$'}('st');
+  try{
+    const r=await fetch('/api/offer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:guess(),files:fs.map(f=>({name:f.name,size:f.size}))})});
+    const {id}=await r.json(); st.textContent=isParty?'Adding…':'Waiting for them to tap yes…';
+    let s='wait'; while(s==='wait'){ await new Promise(k=>setTimeout(k,1000)); s=(await (await fetch('/api/offer/'+id)).json()).state; }
+    if(s!=='yes'){ st.textContent=s==='no'?'They said no thanks.':'The offer expired.'; return; }
+    const total=fs.reduce((a,f)=>a+f.size,0); let sent=0; const t0=performance.now(); ${'$'}('bar').hidden=false;
+    for(let i=0;i<fs.length;i++){
+      await new Promise((ok,bad)=>{const x=new XMLHttpRequest();x.open('PUT','/up/'+id+'/'+i);
+        x.upload.onprogress=e=>{const d=sent+e.loaded;${'$'}('bi').style.width=(100*d/total)+'%';const sec=(performance.now()-t0)/1000;st.textContent='Sending '+(i+1)+' of '+fs.length+' · '+(d/1048576/sec).toFixed(1)+' MB/s';};
+        x.onload=()=>x.status==200?ok():bad();x.onerror=bad;x.send(fs[i]);});
+      sent+=fs[i].size;
+    }
+    st.textContent=isParty?('Added '+fs.length+' to the album!'):('Landed! '+fs.length+(fs.length==1?' file':' files')+' sent.'); if(isParty) poll();
+  }catch(e){ st.textContent='That didn\'t go through. Stay close and try again.'; }
+  ${'$'}('u').value='';
+};
+</script></body></html>"""
+}
