@@ -8,7 +8,7 @@ import org.json.JSONObject
 object Stats {
     private fun p(c: Context) = c.getSharedPreferences("stats", Context.MODE_PRIVATE)
     fun total(c: Context) = p(c).getLong("moved", 0)
-    fun moved(c: Context, bytes: Long) { if (bytes > 0) { p(c).edit().putLong("moved", total(c) + bytes).apply(); Widgets.refresh(c) } }
+    @Synchronized fun moved(c: Context, bytes: Long) { if (bytes > 0) { p(c).edit().putLong("moved", total(c) + bytes).apply(); Widgets.refresh(c) } }
     fun landed(c: Context, label: String, from: String, bytes: Long, secs: Long) { moved(c, bytes); addLanded(c, label, from, bytes, secs) }
     fun addLanded(c: Context, label: String, from: String, bytes: Long, secs: Long) {
         val a = recent(c)

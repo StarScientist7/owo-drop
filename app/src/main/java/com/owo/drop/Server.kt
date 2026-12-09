@@ -127,7 +127,8 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
             head.append("Connection: close\r\n\r\n")
             out.write(head.toString().toByteArray())
             val x = Hub.Xfer(f.name, size, who, false).also { x -> x.done = from; Hub.xfers += x; Hub.changed() }
-            try { pump(fin, out, x, if (size >= 0) last - from + 1 else Long.MAX_VALUE); out.flush(); x.state = "ok" } catch (e: Exception) { x.state = "fail"; throw e } finally { Hub.changed() }
+            try { pump(fin, out, x, if (size >= 0) last - from + 1 else Long.MAX_VALUE); out.flush(); x.state = "ok" } catch (e: Exception) { x.state = "fail"; throw e }
+            finally { Stats.moved(c, x.done - from); Hub.changed() }   // what we send counts as data saved too
         }
     }
 
@@ -163,7 +164,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
                 z.closeEntry()
             }
             z.finish(); out.flush(); x.state = "ok"
-        } catch (e: Exception) { x.state = "fail" } finally { Hub.changed() }
+        } catch (e: Exception) { x.state = "fail" } finally { Stats.moved(c, x.done); Hub.changed() }
     }
 
     private fun apk(out: OutputStream) {
