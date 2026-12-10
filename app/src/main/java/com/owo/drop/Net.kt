@@ -129,7 +129,7 @@ class Join(private val c: Context) {
         val req = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(spec).build()
         val k = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(n: Network) { Thread { val ok = reachable(n); h.post { if (ok) { network = n; end(true, null) } else end(false, "Joined, but the drop didn't answer.") } }.start() }
+            override fun onAvailable(n: Network) { Thread { val t0 = System.currentTimeMillis(); var ok = reachable(n); while (!ok && !over && System.currentTimeMillis() - t0 < 15000) { Thread.sleep(1000); ok = reachable(n) }; h.post { if (ok) { network = n; end(true, null) } else end(false, "Joined, but the drop didn't answer.") } }.start() }
             override fun onUnavailable() { h.post { end(false, "Couldn't join the drop. Move closer and scan again.") } }
         }
         cb = k

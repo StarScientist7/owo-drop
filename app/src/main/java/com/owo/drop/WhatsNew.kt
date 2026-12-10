@@ -7,10 +7,10 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "1.0.2"
+    const val FOR = "1.0.3"
     val ITEMS: List<Pair<String, String>> = listOf(
-        "Double taps forgiven" to "Sharing files quickly one after another (or an excited double tap on Drop) no longer stops your drop. OWO now waits for his runway.",
-        "Tidier browser page" to "iPhones and laptops no longer see an empty \"Download all\" button, or an Android-only \"Get app\" box.")
+        "Joins more patiently" to "Some phones take a few seconds to settle on a drop's Wi-Fi. OWO now waits up to 15 seconds instead of giving up.",
+        "Replies from STAR" to "Write to STAR from Support & feedback and the reply now waits for you until you tap Thanks.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")
