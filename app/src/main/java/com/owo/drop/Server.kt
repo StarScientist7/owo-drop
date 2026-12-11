@@ -50,6 +50,15 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
                 if (q.moveToFirst()) {
                     q.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { q.getString(it)?.let { n -> name = n } }
                     q.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }?.let { if (!q.isNull(it)) size = q.getLong(it) }
+                    // the photo picker hides real names ("73781.jpg" is just its id): name it by when it was taken, like a camera would
+                    if (name.substringBeforeLast('.').all { it.isDigit() }) {
+                        val t = listOf("date_taken_ms", "datetaken", "date_added").firstNotNullOfOrNull { col -> q.getColumnIndex(col).takeIf { it >= 0 && !q.isNull(it) }?.let { q.getLong(it) }?.takeIf { it > 0 }?.let { if (col == "date_added") it * 1000 else it } }
+                        if (t != null) {
+                            val ext = name.substringAfterLast('.', "").ifBlank { Saver.mimeOf(name, c.contentResolver.getType(u)).substringAfter('/').replace("jpeg", "jpg") }
+                            val kind = if (c.contentResolver.getType(u)?.startsWith("video") == true) "VID" else "IMG"
+                            name = kind + java.text.SimpleDateFormat("_yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date(t)) + "." + ext
+                        }
+                    }
                 }
             }
         } catch (_: Exception) {}
