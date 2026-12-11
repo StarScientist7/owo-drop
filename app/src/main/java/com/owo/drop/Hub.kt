@@ -21,6 +21,7 @@ object Hub {
     /** someone (a browser or another OWO DROP) asks to send files to this phone */
     class Offer(val id: String, val from: String, val files: List<Pair<String, Long>>) {
         @Volatile var state = "wait"         // wait, yes, no
+        @Volatile var lan = false             // from a computer on this Wi-Fi (DROP for PC)
         val total get() = files.sumOf { it.second.coerceAtLeast(0) }
     }
     /** the network this phone opened */
@@ -43,6 +44,8 @@ object Hub {
     @Volatile var mode = ""                  // "" idle, "drop" (sharing files), "catch" (letting others send to me), "join" (catching from someone)
     @Volatile var items: List<Item> = emptyList()
     @Volatile var net: Net? = null
+    /** Same Wi-Fi mode: the drop is served on this phone's normal Wi-Fi (no network of its own); the laptop opens the link with this key */
+    @Volatile var lanKey: String? = null
     @Volatile var status = ""                // one plain line about what is happening
     @Volatile var error = ""                 // plain words when something failed
     @Volatile var peerName = ""              // whose drop we are catching

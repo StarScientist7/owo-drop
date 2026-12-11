@@ -77,7 +77,20 @@ class DropService : Service() {
     }
 
     /** close and reopen the drop network (old-phone mode switched); the picked files stay */
-    fun reopen() { val mode = Hub.mode; server?.stop(); server = null; host?.stop(); host = null; Hub.net = null; startHost(mode) }
+    fun reopen() { val mode = Hub.mode; server?.stop(); server = null; host?.stop(); host = null; Hub.net = null; Hub.lanKey = null; startHost(mode) }
+
+    /** Same Wi-Fi mode on: close the drop network and serve on this phone's normal Wi-Fi, where a laptop keeps its internet.
+     *  false = this phone isn't on any Wi-Fi a laptop could share. Off: back to the phone's own network. */
+    fun sameWifi(on: Boolean): Boolean {
+        if (!on) { reopen(); return true }
+        val ip = NetUtil.lanIp() ?: return false
+        server?.stop(); server = null; host?.stop(); host = null
+        val key = (1..5).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("")
+        return try {
+            server = Server(this, ::offered, ::landed, key).apply { start(ip) }
+            Hub.lanKey = key; Hub.net = Hub.Net("", "", 0, ip, NetUtil.PORT); Hub.changed(); true
+        } catch (_: Exception) { reopen(); false }
+    }
 
     private fun startJoin(ssid: String, pass: String) {
         Hub.mode = "join"; Hub.error = ""; Hub.status = "Joining the drop…"; Hub.xfers.clear(); Hub.changed()
@@ -196,7 +209,7 @@ class DropService : Service() {
         lastSum = sum; lastT = now
         val active = Hub.xfers.filter { it.state == "go" }
         val text = when {
-            active.isNotEmpty() -> "%d moving · %.1f MB/s".format(active.size, speed / 1048576)
+            active.isNotEmpty() -> "${active.size} moving · ${Meter.rate(Meter.now())}"
             Hub.mode == "drop" -> "Your drop is open: ${Hub.items.size} ${if (Hub.items.size == 1) "file" else "files"}"
             Hub.mode == "catch" -> "Waiting for someone to send"
             Hub.mode == "party" -> "Party Drop: ${Hub.album.size} pics · ${Hub.friendsIn()} friends in"
@@ -222,7 +235,7 @@ class DropService : Service() {
         server?.stop(); server = null
         host?.stop(); host = null
         join?.leave(); join = null
-        Hub.net = null
+        Hub.net = null; Hub.lanKey = null
         val err = Hub.error; val st = Hub.status
         if (!keepError) { Hub.items = emptyList(); Hub.offers.clear() }
         Hub.mode = ""; Hub.error = err; Hub.status = if (st == "landed" || st == "partial" || st.startsWith("sent:")) st else ""

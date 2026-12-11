@@ -28,6 +28,8 @@ object NetUtil {
         NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
             .flatMap { n -> n.inetAddresses.toList().filterIsInstance<Inet4Address>().map { it.hostAddress!! to n.name } }
     } catch (_: Exception) { emptyList() }
+    /** this phone's address on the normal Wi-Fi (or hotspot / cable), never the drop network's */
+    fun lanIp(): String? = ipv4().firstOrNull { (ip, n) -> (n.startsWith("wlan") || n.startsWith("swlan") || n.startsWith("ap") || n.startsWith("eth")) && !ip.startsWith("192.168.49.") }?.first
     fun deviceName(c: Context): String =
         (Settings.Global.getString(c.contentResolver, "device_name") ?: Build.MODEL ?: "Phone").trim().ifBlank { "Phone" }
     fun open(net: Network?, url: String, timeoutMs: Int = 8000): HttpURLConnection =

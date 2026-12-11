@@ -29,12 +29,12 @@ import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, private val onLanded: (Hub.Xfer) -> Unit) {
+class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, private val onLanded: (Hub.Xfer) -> Unit, private val key: String? = null, private val inbox: Boolean = false) {
     private var sock: ServerSocket? = null
 
-    fun start(ip: String) {
+    fun start(ip: String, port: Int = NetUtil.PORT) {
         stop()
-        val s = ServerSocket(NetUtil.PORT, 50, InetAddress.getByName(ip)).apply { reuseAddress = true }
+        val s = ServerSocket(port, 50, InetAddress.getByName(ip)).apply { reuseAddress = true }
         sock = s
         thread(name = "drop-server") {
             while (!s.isClosed) { val k = try { s.accept() } catch (_: Exception) { break }; thread { try { handle(k) } catch (_: Exception) {} finally { try { k.close() } catch (_: Exception) {} } } }
@@ -75,10 +75,28 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         val parts = line.split(' ')
         val method = parts.getOrElse(0) { "" }; val path = parts.getOrElse(1) { "/" }.substringBefore('?')
         val out = k.getOutputStream()
+        // Same Wi-Fi mode: anyone on this Wi-Fi could knock, so only the browser that opened the full link (with its key) gets in
+        var cookie = ""
+        if (key != null) {
+            val qk = parts.getOrElse(1) { "" }.substringAfter('?', "").split('&').firstOrNull { it.startsWith("k=") }?.removePrefix("k=")
+            val ck = (hdr["cookie"] ?: "").split(';').map { it.trim() }.firstOrNull { it.startsWith("owo=") }?.removePrefix("owo=")
+            if (qk != key && ck != key) return text(out, 403, "text/html; charset=utf-8", "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><body style='font:18px sans-serif;padding:24px;color:#1d2b53'>Almost! Type the <b>whole</b> link shown on the phone, including the part after the <b>?</b>")
+            if (qk == key) cookie = "Set-Cookie: owo=$key; Path=/; SameSite=Strict\r\n"
+        }
         val who = whoIs(hdr["user-agent"] ?: "", k.inetAddress.hostAddress ?: "")
+        if (inbox) {   // DROP for PC: computers may only ask to send (the person still says yes); nothing here can be read
+            val from = Lan.pcs[k.inetAddress.hostAddress ?: ""]?.name ?: who
+            return when {
+                method == "GET" && path == "/api/info" -> text(out, 200, "application/json", JSONObject().put("app", "owo-drop").put("v", 1).put("kind", "phone").put("name", NetUtil.deviceName(c)).put("mode", "inbox").toString())
+                method == "POST" && path == "/api/offer" -> offer(out, inp, hdr, from)
+                method == "GET" && path.startsWith("/api/offer/") -> { val o = Hub.offers[path.removePrefix("/api/offer/")]; text(out, if (o == null) 404 else 200, "application/json", JSONObject().put("state", o?.state ?: "gone").toString()) }
+                method == "PUT" && path.startsWith("/up/") -> upload(out, inp, path.removePrefix("/up/"), hdr)
+                else -> text(out, 404, "text/plain", "not here")
+            }
+        }
         if (Hub.mode == "party") k.inetAddress.hostAddress?.let { ip -> Hub.peers[ip] = (Hub.peers[ip]?.first?.takeIf { n -> n != who } ?: who) to System.currentTimeMillis() }
         when {
-            method == "GET" && path == "/" -> text(out, 200, "text/html; charset=utf-8", Page.html)
+            method == "GET" && path == "/" -> text(out, 200, "text/html; charset=utf-8", Page.html, cookie)
             method == "GET" && path == "/api/info" -> text(out, 200, "application/json", info().toString())
             method == "GET" && path.startsWith("/f/") -> file(out, Hub.items.getOrNull(path.removePrefix("/f/").toIntOrNull() ?: -1), hdr["range"], who)
             method == "GET" && path.startsWith("/t/") -> thumb(out, Hub.items.getOrNull(path.removePrefix("/t/").toIntOrNull() ?: -1))
@@ -192,8 +210,8 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         val files = (0 until minOf(arr.length(), 2000)).map { arr.getJSONObject(it).let { f -> Saver.clean(f.optString("name", "file")) to f.optLong("size", -1) } }
         if (files.isEmpty()) return text(out, 400, "text/plain", "no files")
         val from = j.optString("from").take(30).ifBlank { who }
-        val o = Hub.Offer(java.util.UUID.randomUUID().toString().take(12), from, files)
-        if (Hub.mode == "party") o.state = "yes"           // at a party, joining with the code is the invitation: pics go straight into the album
+        val o = Hub.Offer(java.util.UUID.randomUUID().toString().take(12), from, files).apply { lan = inbox }
+        if (Hub.mode == "party" && !inbox) o.state = "yes"           // at a party, joining with the code is the invitation: pics go straight into the album
         Hub.offers[o.id] = o; Hub.changed(); if (o.state == "wait") onOffer(o)
         text(out, 200, "application/json", JSONObject().put("id", o.id).toString())
     }
@@ -205,7 +223,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         val len = hdr["content-length"]?.toLongOrNull() ?: return text(out, 411, "text/plain", "length needed")
         if (hdr["expect"]?.equals("100-continue", true) == true) { out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); out.flush() }
         val x = Hub.Xfer(name, if (size >= 0) size else len, o.from, true).also { Hub.xfers += it; Hub.changed() }
-        val party = Hub.mode == "party"
+        val party = Hub.mode == "party" && !inbox
         val (u, os, mime) = try { Saver.open(c, name, null, if (party) "OWO DROP/" + Saver.clean(Hub.partyName.ifBlank { "Party" }) else "OWO DROP") } catch (e: Exception) { x.state = "fail"; Hub.changed(); return text(out, 507, "text/plain", "storage said no") }
         x.mime = mime
         val n = try { os.use { pump(inp, it, x, len) } } catch (_: Exception) { -1L }
@@ -214,9 +232,9 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         Hub.changed()
     }
 
-    private fun text(out: OutputStream, code: Int, type: String, body: String) {
+    private fun text(out: OutputStream, code: Int, type: String, body: String, extra: String = "") {
         val b = body.toByteArray()
-        out.write("HTTP/1.1 $code X\r\nContent-Type: $type\r\nContent-Length: ${b.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray()); out.write(b); out.flush()
+        out.write("HTTP/1.1 $code X\r\nContent-Type: $type\r\nContent-Length: ${b.size}\r\nCache-Control: no-store\r\n${extra}Connection: close\r\n\r\n".toByteArray()); out.write(b); out.flush()
     }
 
     private fun readLine(i: InputStream): String? {

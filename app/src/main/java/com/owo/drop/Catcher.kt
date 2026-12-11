@@ -105,8 +105,10 @@ object Catcher {
     } catch (_: Exception) { null }
 
     /** offers files to a phone in "Let someone send to me"; waits for its yes, then sends. Returns a plain-words result. */
-    fun send(c: Context, net: Network?, items: List<Hub.Item>, to: String, stop: () -> Boolean): String {
-        val body = JSONObject().put("from", NetUtil.deviceName(c)).put("files", JSONArray().apply { items.forEach { put(JSONObject().put("name", it.name).put("size", it.size)) } }).toString().toByteArray()
+    fun send(c: Context, net: Network?, items: List<Hub.Item>, to: String, base: String = this.base, trustPc: String = "", stop: () -> Boolean): String {
+        val offer = JSONObject().put("from", NetUtil.deviceName(c)).put("files", JSONArray().apply { items.forEach { put(JSONObject().put("name", it.name).put("size", it.size)) } })
+        if (trustPc.isNotBlank()) Trust.sign(c, trustPc, offer)   // a computer: say who this phone is, and sign if it trusts us
+        val body = offer.toString().toByteArray()
         val h = NetUtil.open(net, "$base/api/offer").apply {
             requestMethod = "POST"; doOutput = true; setRequestProperty("Content-Type", "application/json"); setRequestProperty("User-Agent", ua(c)); setFixedLengthStreamingMode(body.size)
         }
@@ -117,7 +119,9 @@ object Catcher {
         while (true) {
             if (stop()) return "Stopped."
             Thread.sleep(1000)
-            val s = NetUtil.open(net, "$base/api/offer/$id").let { q -> q.inputStream.use { JSONObject(it.readBytes().decodeToString()).optString("state") }.also { q.disconnect() } }
+            val a = NetUtil.open(net, "$base/api/offer/$id").let { q -> q.inputStream.use { JSONObject(it.readBytes().decodeToString()) }.also { q.disconnect() } }
+            if (trustPc.isNotBlank()) Trust.took(c, trustPc, a)
+            val s = a.optString("state")
             if (s == "yes") break
             if (s == "no") return "$to said no thanks."
             if (s != "wait" || System.currentTimeMillis() - t0 > 180_000) return "$to didn't answer."

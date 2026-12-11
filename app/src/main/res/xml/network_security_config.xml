@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Plain HTTP only to the drop network's own address (the phone hosting the drop). Everything else stays HTTPS-only. -->
+<!-- OWO DROP talks plain HTTP only inside a local network: the drop network (192.168.49.1) and, for DROP for PC,
+     computers on the same Wi-Fi (any local address, which can't be listed here). Every internet address the app uses is https://. -->
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">192.168.49.1</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

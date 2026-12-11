@@ -107,7 +107,7 @@ object Kit {
         a.sheetBtn(t, main, go).also { box.addView(it, lin(MATCH, WRAP).apply { topMargin = a.dpi(top) }) }
 
     // ---------------------------------------------------------------- About
-    fun about(a: Activity, onTour: () -> Unit, onUpdate: () -> Unit, onShare: () -> Unit) {
+    fun about(a: Activity, onTour: () -> Unit, onUpdate: () -> Unit, onShare: () -> Unit, onLook: () -> Unit = {}) {
         val (dlg, box) = a.openSheet()
         head(a, box, "OWO DROP")
         box.addView(a.label("Version ${Updater.current(a)}", 13f, Pal.rust, HEAD), lin(WRAP, WRAP).apply { topMargin = a.dpi(2) })
@@ -120,6 +120,22 @@ object Kit {
             if (k == "Source") r.setOnClickListener { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/StarScientist7/$REPO"))) } catch (_: Exception) {} }
             box.addView(r, lin(MATCH, WRAP))
         }
+        // the sky: follow the phone, or always day / always night
+        box.addView(View(a).apply { setBackgroundColor(Pal.track) }, lin(MATCH, a.dpi(1)))
+        val skyRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(10), 0, a.dpi(4)) }
+        skyRow.addView(a.label("Sky", 13f, Pal.ink2, HEAD), lin(a.dpi(78), WRAP))
+        val seg = LinearLayout(a).apply { background = shape(Pal.paleBlue, a.dp(99f)); setPadding(a.dpi(3), a.dpi(3), a.dpi(3), a.dpi(3)) }
+        for ((k, word) in listOf("auto" to "Phone's", "day" to "Day", "night" to "Night")) {
+            val on = Pal.look(a) == k
+            seg.addView(a.label(word, 13f, if (on) Pal.white else Pal.navy, HEAD).apply {
+                gravity = Gravity.CENTER; setPadding(0, a.dpi(7), 0, a.dpi(7)); isClickable = true
+                contentDescription = when (k) { "auto" -> "Sky follows the phone's theme"; "day" -> "Always day flight"; else -> "Always night flight" } + if (on) ", selected" else ""
+                if (on) background = shape(Pal.navy, a.dp(99f))
+                setOnClickListener { if (!on) { Pal.setLook(a, k); dlg.dismiss(); onLook() } }
+            }, lin(0, WRAP, 1f))
+        }
+        skyRow.addView(seg, lin(0, WRAP, 1f))
+        box.addView(skyRow, lin(MATCH, WRAP))
         btn(a, box, "Support & feedback ♥", true, 16) { dlg.dismiss(); support(a) }
         val tools = LinearLayout(a)
         fun tile(word: String, icon: String, go: () -> Unit) {

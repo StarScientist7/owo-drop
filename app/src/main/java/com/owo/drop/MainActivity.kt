@@ -48,6 +48,7 @@ class MainActivity : Activity() {
     private var landedShown = false
     private var scroll: ScrollView? = null
     private var dropCardV: View? = null; private var catchCardV: View? = null; private var partyV: View? = null; private var toolsV: View? = null
+    private var pcSlot: LinearLayout? = null; private var pcSeen = ""   // DROP for PC: computers on this Wi-Fi, on Home
     private var updSlot: FrameLayout? = null
     private var wasWelcomed = false
     private var shownDark = false
@@ -71,17 +72,17 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(c: android.content.res.Configuration) {
         super.onConfigurationChanged(c)
         if (forcedNight != null) return
-        Pal.set((c.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+        Pal.sync(this)
         if (Pal.dark != shownDark) show(screen)
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
     override fun onResume() {
-        super.onResume(); Hub.listen(listener); refresh()
+        super.onResume(); Hub.listen(listener); Lan.start(this); refresh()
         Updater.resume(this); Love.onReply = { Kit.reply(this, it) }; Love.resume(this)
         if (screen == "home") nudges()
         Updater.check(this, Kit.REPO, false) { r -> updStrip(); if (screen == "home") r?.let { offerUpdate(it) } }
     }
-    override fun onPause() { Hub.unlisten(listener); Love.onReply = null; Love.pause(this); super.onPause() }
+    override fun onPause() { Lan.stopWhenIdle(); Hub.unlisten(listener); Love.onReply = null; Love.pause(this); super.onPause() }
 
     // ------------------------------------------------------------------ the OWO kit
     /** one gentle thing at a time on Home: sorry-note after a crash, friend cheer, invite ask, or a tip ask */
@@ -100,7 +101,7 @@ class MainActivity : Activity() {
         val r = Updater.available(this) ?: return
         slot.addView(Kit.updateStrip(this, r) { offerUpdate(r) }, FrameLayout.LayoutParams(-1, -2).apply { topMargin = dpi(10) })
     }
-    private fun about() = Kit.about(this, onTour = { tour() }, onUpdate = { Kit.checkNow(this) { offerUpdate(it) } }, onShare = { Kit.share(this) })
+    private fun about() = Kit.about(this, onTour = { tour() }, onUpdate = { Kit.checkNow(this) { offerUpdate(it) } }, onShare = { Kit.share(this) }, onLook = { show(screen); Widgets.refresh(this) })
     /** first open: welcome + tour; later: What's new once after an update, or now and then a tip */
     private fun welcomeOrTip() {
         if (!Tour.welcomed(this)) { WhatsNew.mark(this); Tour.welcome(this, "OWO DROP") { tour() }; return }
@@ -153,6 +154,8 @@ class MainActivity : Activity() {
     private fun picked(uris: List<Uri>, forWhat: String) {
         if (uris.isEmpty()) return
         if (forWhat == "send") { show("sending"); DropService.running?.sendNow(uris); return }
+        if (forWhat.startsWith("pc:")) { val p = Lan.pcs[forWhat.removePrefix("pc:")] ?: return say("That computer went quiet. Is DROP still open on it?")
+            Hub.xfers.clear(); landedShown = false; show("sending"); Lan.send(this, p, uris); return }
         if (forWhat == "party") { DropService.running?.partyAdd(uris); return }
         val items = Server(this, {}, {}).describe(uris)
         Hub.items = (Hub.items + items).distinctBy { it.uri }
@@ -308,6 +311,7 @@ class MainActivity : Activity() {
             setOnClickListener { startParty() }
         }
         page.addView(party, lp(-1, -2).apply { topMargin = dpi(12) }); partyV = party
+        pcSlot = col(0, 0, 0, 0).also { page.addView(it, lp(-1, -2)) }; pcSeen = "-"
         val rec = Stats.recent(this)
         if (rec.length() > 0) {
             val card = card(Pal.glass).apply { setPadding(dpi(16), dpi(14), dpi(16), dpi(8)); background = round(Pal.glass, 26f, Pal.edge, 1f) }
@@ -344,6 +348,7 @@ class MainActivity : Activity() {
             return
         }
         offers()
+        if (screen == "home") pcCards()
         val d = dyn ?: return
         if (Hub.mode == "" && screen in listOf("drop", "catchhost", "joining", "party", "partyguest") && Hub.status == "") { show("home"); return }
         if (screen == "joining" && Hub.status == "joined") {
@@ -355,7 +360,7 @@ class MainActivity : Activity() {
         if (screen == "joining" && (Hub.status == "landed" || Hub.status == "partial")) { show("catching"); return }
         d.removeAllViews()
         val active = Hub.xfers.any { it.state == "go" }
-        owo?.carry(active, ((DropService.running?.speed ?: 0.0) / (20.0 * 1048576)).toFloat())
+        owo?.carry(active, (Meter.live / (20.0 * 1048576)).toFloat())
         when (screen) {
             "drop", "catchhost" -> hostView(d)
             "party", "partyguest" -> partyView(d, screen == "party")
@@ -378,29 +383,38 @@ class MainActivity : Activity() {
                 addView(text("✈ FIRST CLASS", 13f, 0xFFB8892A.toInt(), HEAD).apply { letterSpacing = 0.18f }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(text("BOARDING PASS", 11f, Pal.ink2, MED).apply { letterSpacing = 0.18f }) }, lp(-1, -2).apply { bottomMargin = dpi(12) })
         }
-        val code = if (step2) net.url else net.wifiQr
-        qrCard.addView(ImageView(this).apply { setImageBitmap(qr(code)); background = round(Pal.WHITE, 18f, Pal.orange, 3f); setPadding(dpi(8), dpi(8), dpi(8), dpi(8))
-            contentDescription = if (step2) "Code that opens the drop page" else "Code to join the drop network" }, lp(dpi(212), dpi(212)))
-        qrCard.addView(text(if (step2) "Step 2: open the drop" else if (catching) "Scan to send to me" else "Scan to catch", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
-        qrCard.addView(text(if (step2) "Or type ${net.url.removePrefix("http://")} in the browser" else "Network: ${net.ssid}\nPassword: ${net.pass}", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setTextIsSelectable(true) })
-        if (step2) qrCard.addView(text("Phone asks \"stay connected?\" Tap Yes. Browser says \"not secure\"? Tap Continue to site. It's just the phone next to you, no internet involved.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, 0) })
-        if (!step2) { val old = Host.oldPhones(this)
-            qrCard.addView(text(if (old) "Old-phone mode on: 2.4 GHz, slower but grandpa-friendly. Back to 5 GHz ›" else "Friend's phone can't see the network? Try old-phone mode (2.4 GHz) ›", 13f, Pal.rust, MED).apply {
+        val lan = Hub.lanKey
+        if (lan != null) sameWifiCard(qrCard, net, lan) else {
+            val code = if (step2) net.url else net.wifiQr
+            qrCard.addView(ImageView(this).apply { setImageBitmap(qr(code)); background = round(Pal.WHITE, 18f, Pal.orange, 3f); setPadding(dpi(8), dpi(8), dpi(8), dpi(8))
+                contentDescription = if (step2) "Code that opens the drop page" else "Code to join the drop network" }, lp(dpi(212), dpi(212)))
+            qrCard.addView(text(if (step2) "Step 2: open the drop" else if (catching) "Scan to send to me" else "Scan to catch", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+            qrCard.addView(text(if (step2) "Or type ${net.url.removePrefix("http://")} in the browser" else "Network: ${net.ssid}\nPassword: ${net.pass}", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setTextIsSelectable(true) })
+            if (step2) qrCard.addView(text("Phone asks \"stay connected?\" Tap Yes. Browser says \"not secure\"? Tap Continue to site. It's just the phone next to you, no internet involved.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, 0) })
+            if (!step2) { val old = Host.oldPhones(this)
+                qrCard.addView(text(if (old) "Old-phone mode on: 2.4 GHz, slower but grandpa-friendly. Back to 5 GHz ›" else "Friend's phone can't see the network? Try old-phone mode (2.4 GHz) ›", 13f, Pal.rust, MED).apply {
+                    gravity = Gravity.CENTER; setPadding(0, dpi(8), 0, 0); isClickable = true
+                    setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("Files are flying. Switch when they land.") else { Host.setOldPhones(this@MainActivity, !old); DropService.running?.reopen(); refresh() } } }) }
+            if (!step2) qrCard.addView(text("Laptop on the same Wi-Fi? Send without switching networks ›", 13f, Pal.rust, MED).apply {
                 gravity = Gravity.CENTER; setPadding(0, dpi(8), 0, 0); isClickable = true
-                setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("Files are flying. Switch when they land.") else { Host.setOldPhones(this@MainActivity, !old); DropService.running?.reopen(); refresh() } } }) }
-        if (first) {
-            qrCard.addView(View(this).apply { background = round(0, 1f, 0xFFD4A537.toInt(), 1.5f, dashed = true) }, lp(-1, dpi(3)).apply { topMargin = dpi(14) })   // tear here
-            qrCard.addView(row().apply {
-                fun stub(k: String, v: String) = col(0, 0, 0, 0).apply { addView(text(k, 10f, Pal.ink2, MED).apply { letterSpacing = 0.15f }); addView(text(v, 15f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }) }
-                addView(stub("FROM", NetUtil.deviceName(this@MainActivity)), LinearLayout.LayoutParams(0, -2, 1.4f))
-                addView(stub("TO", "Next to you"), LinearLayout.LayoutParams(0, -2, 1.2f))
-                addView(stub("SEAT", "1A"), LinearLayout.LayoutParams(0, -2, 0.6f)) }, lp(-1, -2).apply { topMargin = dpi(10) })
+                setOnClickListener { when {
+                    Hub.xfers.any { it.state == "go" } -> say("Files are flying. Switch when they land.")
+                    DropService.running?.sameWifi(true) != true -> say("Connect this phone to the laptop's Wi-Fi first, then tap this again.")
+                    else -> refresh() } } })
+            if (first) {
+                qrCard.addView(View(this).apply { background = round(0, 1f, 0xFFD4A537.toInt(), 1.5f, dashed = true) }, lp(-1, dpi(3)).apply { topMargin = dpi(14) })   // tear here
+                qrCard.addView(row().apply {
+                    fun stub(k: String, v: String) = col(0, 0, 0, 0).apply { addView(text(k, 10f, Pal.ink2, MED).apply { letterSpacing = 0.15f }); addView(text(v, 15f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }) }
+                    addView(stub("FROM", NetUtil.deviceName(this@MainActivity)), LinearLayout.LayoutParams(0, -2, 1.4f))
+                    addView(stub("TO", "Next to you"), LinearLayout.LayoutParams(0, -2, 1.2f))
+                    addView(stub("SEAT", "1A"), LinearLayout.LayoutParams(0, -2, 0.6f)) }, lp(-1, -2).apply { topMargin = dpi(10) })
+            }
+            val tips = row().apply { setPadding(0, dpi(14), 0, 0) }
+            tips.addView(tip("Has OWO DROP", "Tap Catch, scan, done.", Pal.paleBlue), LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dpi(5) })
+            tips.addView(tip("iPhone or laptop", "Scan with the camera, join, then scan step 2.", Pal.palePeach), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(5) })
+            qrCard.addView(tips, lp(-1, -2))
+            qrCard.addView(pill(if (step2) "Back to step 1" else "Show step 2 code (iPhone, laptop)", Pal.navy, Pal.paleBlue) { step2 = !step2; refresh() }, lp(-1, dpi(48)).apply { topMargin = dpi(12) })
         }
-        val tips = row().apply { setPadding(0, dpi(14), 0, 0) }
-        tips.addView(tip("Has OWO DROP", "Tap Catch, scan, done.", Pal.paleBlue), LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dpi(5) })
-        tips.addView(tip("iPhone or laptop", "Scan with the camera, join, then scan step 2.", Pal.palePeach), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(5) })
-        qrCard.addView(tips, lp(-1, -2))
-        qrCard.addView(pill(if (step2) "Back to step 1" else "Show step 2 code (iPhone, laptop)", Pal.navy, Pal.paleBlue) { step2 = !step2; refresh() }, lp(-1, dpi(48)).apply { topMargin = dpi(12) })
         d.addView(qrCard, lp(-1, -2).apply { topMargin = dpi(14) })
         d.addView(speedCard(net), lp(-1, -2).apply { topMargin = dpi(12) })
         val xs = Hub.xfers.filter { !catching || it.incoming }.reversed()
@@ -415,6 +429,18 @@ class MainActivity : Activity() {
         } else xs.take(30).forEach { list.addView(xRow(it)) }
         d.addView(list, lp(-1, -2).apply { topMargin = dpi(12) })
         d.addView(pill(if (catching) "Stop catching" else "Stop dropping", Pal.white, Pal.rust) { stopHost() }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+    }
+
+    /** Same Wi-Fi mode: no QR to scan, just a link the laptop types into its browser */
+    private fun sameWifiCard(card: LinearLayout, net: Hub.Net, key: String) {
+        val link = "${net.ip}:${net.port}/?k=$key"
+        card.addView(text("Open on the laptop", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER })
+        card.addView(text("On the same Wi-Fi, type this in its browser:", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, dpi(10)) })
+        card.addView(text(link, 22f, Pal.NAVY, HEAD).apply { gravity = Gravity.CENTER; setTextIsSelectable(true); background = round(Pal.WHITE, 16f, Pal.orange, 2.5f); setPadding(dpi(12), dpi(14), dpi(12), dpi(14)) }, lp(-1, -2))
+        card.addView(text("The laptop keeps its internet. Browser says \"not secure\"? It's only this phone, on your own Wi-Fi. Only someone with this exact link gets in.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0) })
+        card.addView(text("Back to phone-to-phone (scan a code) ›", 13f, Pal.rust, MED).apply {
+            gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, dpi(2)); isClickable = true
+            setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("Files are flying. Switch when they land.") else { DropService.running?.sameWifi(false); refresh() } } })
     }
 
     // ------------------------------------------------------------------ Party Drop
@@ -476,9 +502,9 @@ class MainActivity : Activity() {
         val busy = DropService.running?.partyBusy ?: ""
         val moving = Hub.xfers.filter { it.state == "go" }
         val msg = when {
-            busy == "adding" -> "Adding yours… ${Hub.xfers.count { !it.incoming && it.state == "ok" }} done · %.1f MB/s".format((DropService.running?.speed ?: 0.0) / 1048576)
-            busy == "getting" -> "Getting the album… ${Hub.xfers.count { it.incoming && it.state == "ok" }} saved · %.1f MB/s".format((DropService.running?.speed ?: 0.0) / 1048576)
-            host && moving.isNotEmpty() -> "${moving.size} coming in · %.1f MB/s".format((DropService.running?.speed ?: 0.0) / 1048576)
+            busy == "adding" -> "Adding yours… ${Hub.xfers.count { !it.incoming && it.state == "ok" }} done · ${Meter.rate(Meter.now())}"
+            busy == "getting" -> "Getting the album… ${Hub.xfers.count { it.incoming && it.state == "ok" }} saved · ${Meter.rate(Meter.now())}"
+            host && moving.isNotEmpty() -> "${moving.size} coming in · ${Meter.rate(Meter.now())}"
             Hub.status.startsWith("party:") -> Hub.status.removePrefix("party:")
             else -> ""
         }
@@ -501,16 +527,16 @@ class MainActivity : Activity() {
     }
 
     private fun speedCard(net: Hub.Net?): View {
-        val sp = DropService.running?.speed ?: 0.0
+        val sp = Meter.now(); val after = !Meter.moving && Meter.average > 0   // live while moving, then the batch average
         val xs = Hub.xfers
         val peers = xs.filter { it.state == "go" }.map { it.peer }.distinct().size
         val c = row().apply { gravity = Gravity.CENTER_VERTICAL; background = round(Pal.dropCard, 24f, 0x26FFFFFF, 1f); setPadding(dpi(18), dpi(14), dpi(18), dpi(14)) }
         val left = col(0, 0, 0, 0)
-        left.addView(text("%.1f MB/s".format(sp / 1048576), 27f, Pal.WHITE, DISPLAY))
+        left.addView(text(Meter.rate(if (after) Meter.average else sp), 27f, Pal.WHITE, DISPLAY))
         val done = xs.sumOf { it.done }; val total = xs.sumOf { it.size.coerceAtLeast(0) }
-        left.addView(text(if (xs.isEmpty()) "Waiting for the first catch" else "${if (peers > 0) "$peers moving · " else ""}${mb(done)} of ${mb(total)}", 13f, 0xCCFFFFFF.toInt()))
+        left.addView(text(if (xs.isEmpty()) "Waiting for the first catch" else "${if (peers > 0) "$peers moving · " else if (after) "Average · " else ""}${mb(done)} of ${mb(total)}", 13f, 0xCCFFFFFF.toInt()))
         c.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
-        if (net != null) c.addView(text(if (net.freq >= 4900) "5 GHz" else "2.4 GHz", 12f, Pal.navy, MED).apply { background = round(Pal.white, 99f); setPadding(dpi(10), dpi(5), dpi(10), dpi(5)) })
+        if (net != null) c.addView(text(if (Hub.lanKey != null) "Your Wi-Fi" else if (net.freq >= 4900) "5 GHz" else "2.4 GHz", 12f, Pal.navy, MED).apply { background = round(Pal.white, 99f); setPadding(dpi(10), dpi(5), dpi(10), dpi(5)) })
         return c
     }
 
@@ -539,7 +565,11 @@ class MainActivity : Activity() {
     private fun moveView(d: LinearLayout, incoming: Boolean) {
         val st = Hub.status
         val finished = st == "landed" || st == "partial" || st.startsWith("sent:")
-        if (finished && !landedShown) { landedShown = true; owo?.victory(); if (Hub.xfers.any { it.state == "ok" }) { TipJar.happy(this); Love.saved(this) } }
+        // a victory roll only when something really landed; "said no thanks" or "didn't answer" gets a shrug instead
+        val landed = st == "landed" || st == "partial" || st.startsWith("sent:Landed!") || Regex("^sent:[1-9]\\d* of ").containsMatchIn(st)
+        if (finished && !landedShown) { landedShown = true
+            if (landed) { owo?.victory(); if (Hub.xfers.any { it.state == "ok" }) { TipJar.happy(this); Love.saved(this) } }
+            else owo?.say(if (st.contains("no thanks")) "Fair enough. Next time!" else "Hmm, no landing this time.") }
         val title = when {
             st == "landed" -> "All landed!"
             st == "partial" -> "Some didn't make it"
@@ -548,7 +578,7 @@ class MainActivity : Activity() {
             else -> st.ifBlank { "Pick what to drop to ${Hub.peerName}" }
         }
         d.addView(text(title, 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dpi(12)) })
-        d.addView(speedCard(null))
+        if (!finished || landed) d.addView(speedCard(null))   // nothing flew: no speed to show
         val list = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(6)) }
         Hub.xfers.filter { it.incoming == incoming }.take(60).forEach { list.addView(xRow(it)) }
         if (list.childCount > 0) d.addView(list, lp(-1, -2).apply { topMargin = dpi(12) })
@@ -598,6 +628,24 @@ class MainActivity : Activity() {
         }
     }
 
+    /** computers running DROP for PC on this Wi-Fi: tap one to send it files */
+    private fun pcCards() {
+        val slot = pcSlot ?: return
+        val pcs = Lan.nearby(); val sig = pcs.joinToString { it.ip + it.name }
+        if (sig == pcSeen) return
+        pcSeen = sig; slot.removeAllViews()
+        if (pcs.isEmpty()) return
+        val card = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(10), dpi(6)); background = round(Pal.glass, 26f, Pal.edge, 1f) }
+        card.addView(text("COMPUTERS ON THIS WI-FI", 11f, Pal.ink2, MED).apply { letterSpacing = 0.12f })
+        pcs.forEach { p -> card.addView(row().apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(8), 0, dpi(8)); isClickable = true; contentDescription = "Send files to ${p.name}"
+            addView(text("💻", 22f, Pal.navy), lp(dpi(40), -2))
+            addView(col(0, 0, 0, 0).apply { addView(text(p.name, 16f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }); addView(text("Tap to send files", 12f, Pal.ink2)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Icon(context, "next", Pal.navy, 18))
+            setOnClickListener { pick("pc:" + p.ip) } }) }
+        slot.addView(card, lp(-1, -2).apply { topMargin = dpi(12) })
+    }
+
     // someone asks to send to this phone
     private fun offers() {
         val o = Hub.offers.values.firstOrNull { it.state == "wait" && it.id !in shownOffers } ?: return
@@ -607,7 +655,9 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}")
             .setMessage("${mb(o.total)} · no data\n\n$names")
-            .setPositiveButton("Catch them") { _, _ -> o.state = "yes"; Hub.changed() }
+            .setPositiveButton("Catch them") { _, _ ->
+                if (o.lan && Hub.mode == "") { Hub.xfers.clear(); Hub.peerName = o.from; Hub.status = ""; landedShown = false; show("catching") }   // from a computer: watch it land
+                o.state = "yes"; Hub.changed() }
             .setNegativeButton("No thanks") { _, _ -> o.state = "no"; Hub.changed() }
             .setCancelable(false).show()
     }

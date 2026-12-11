@@ -38,7 +38,11 @@ object Pal {
     var dropCard = 0; var edge = 0
     init { set(false) }
 
-    fun sync(c: Context): Boolean { Perk.on = Love.friends(c) >= 20; return set((c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES) }
+    /** the person's pick: "auto" follows the phone, "day" or "night" stays put */
+    fun look(c: Context): String = c.getSharedPreferences("look", Context.MODE_PRIVATE).getString("sky", "auto") ?: "auto"
+    fun setLook(c: Context, v: String) { c.getSharedPreferences("look", Context.MODE_PRIVATE).edit().putString("sky", v).apply() }
+    fun phoneNight(c: Context) = (c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    fun sync(c: Context): Boolean { Perk.on = Love.friends(c) >= 20; return set(when (look(c)) { "day" -> false; "night" -> true; else -> phoneNight(c) }) }
 
     /** true when the theme changed */
     fun set(night: Boolean): Boolean {
