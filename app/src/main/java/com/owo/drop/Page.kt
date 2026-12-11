@@ -22,24 +22,31 @@ main{padding:16px;max-width:560px;margin:0 auto;display:flex;flex-direction:colu
 .app a{background:#C2410C;color:#fff;border-radius:999px;padding:10px 14px;font-weight:700;text-decoration:none;white-space:nowrap}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border-radius:16px;overflow:hidden}.grid a{display:block;aspect-ratio:1;background:#D9A15B}
 .grid img{width:100%;height:100%;object-fit:cover;display:block}.who{display:flex;flex-wrap:wrap;gap:6px}.who span{background:#fff;border-radius:99px;padding:5px 11px;font-size:13px;font-weight:600}
+.keep{margin:0;color:#4A6275;font-size:13px;text-align:center}.keep b{color:#14324A}
 #st{color:#4A6275;text-align:center;min-height:20px}.foot{color:#7A3E12;text-align:center;font-weight:600;margin:8px 0 24px}
 </style></head><body>
 <div class="hero"><b class="l">OWO DROP</b><p id="hi">Connecting…</p></div>
 <main>
 <a class="btn" id="all" href="/all.zip" hidden>Download all</a>
 <div class="list" id="list" hidden></div>
+<p class="keep" id="keep" hidden>Browser says a file "can't be downloaded securely"? Tap <b>Keep</b>. It's coming from the phone next to you, not the internet.</p>
 <div class="who" id="who" hidden></div><div class="grid" id="grid" hidden></div>
 <label class="up" id="upl"><b id="upt">Send something back</b><small>Pick photos or files from this device</small>
 <input id="u" type="file" multiple hidden><div class="bar" id="bar" hidden><i id="bi"></i></div></label>
 <div id="st"></div>
-<div class="app" id="app" hidden><div style="flex:1"><b>On Android?</b> Get OWO DROP right here, no internet needed. It's faster with the app.</div><a href="/owo-drop.apk">Get app</a></div>
+<div class="app" id="app" hidden><div style="flex:1"><b>On Android?</b> Get OWO DROP right here, no internet needed. It's faster with the app. <small>(Android 10 or newer)</small></div><a href="/owo-drop.apk">Get app</a></div>
 <div class="foot">Straight from the phone next to you. No internet used.</div>
 </main>
 <script>
 const ${'$'}=id=>document.getElementById(id);
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const sz=n=>n<0?'':n>=1073741824?(n/1073741824).toFixed(1)+' GB':n>=1048576?(n/1048576).toFixed(0)+' MB':Math.max(1,n/1024).toFixed(0)+' KB';
-if(/Android/.test(navigator.userAgent)) ${'$'}('app').hidden=false;
+(function(){   // Get app only where it installs (Android 10+). Chrome 110+ always says "Android 10" and hides the real version on http pages, so the box also says what it needs
+  const m=/Android (\d+)/.exec(navigator.userAgent); if(!m) return;
+  const a=${'$'}('app');
+  if(+m[1]<10) a.innerHTML='<div style="flex:1"><b>Your phone is a classic!</b> OWO DROP needs Android 10 or newer, but no stress: this page does it all.</div>';
+  a.hidden=false;
+})();
 let isParty=false;
 function party(j){
   isParty=true; const a=j.album||[]; const n=a.length;
@@ -59,7 +66,7 @@ fetch('/api/info').then(r=>r.json()).then(j=>{
   const total=j.files.reduce((a,f)=>a+Math.max(0,f.size),0);
   ${'$'}('hi').innerHTML='<b>'+who+'</b> dropped '+n+(n==1?' file':' files')+' for you ('+sz(total)+'). No data used, just tap.';
   if(n>1){ ${'$'}('all').hidden=false; ${'$'}('all').textContent='Download all ('+sz(total)+')'; }
-  ${'$'}('list').hidden=false;
+  ${'$'}('list').hidden=false; ${'$'}('keep').hidden=false;
   ${'$'}('list').innerHTML=j.files.map((f,i)=>'<div class="row">'+(/^(image|video)\//.test(f.mime)?'<img class="th" src="/t/'+i+'" alt="" onerror="this.removeAttribute(\'src\')">':'<div class="th"></div>')+
     '<div class="nm"><div>'+esc(f.name)+'</div><small>'+sz(f.size)+'</small></div><a href="/f/'+i+'" download>Save</a></div>').join('');
 }).catch(()=>{ ${'$'}('hi').textContent='Lost the drop. Are you still on its Wi-Fi?'; });

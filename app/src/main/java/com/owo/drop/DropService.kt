@@ -76,6 +76,9 @@ class DropService : Service() {
         }
     }
 
+    /** close and reopen the drop network (old-phone mode switched); the picked files stay */
+    fun reopen() { val mode = Hub.mode; server?.stop(); server = null; host?.stop(); host = null; Hub.net = null; startHost(mode) }
+
     private fun startJoin(ssid: String, pass: String) {
         Hub.mode = "join"; Hub.error = ""; Hub.status = "Joining the drop…"; Hub.xfers.clear(); Hub.changed()
         val j = Join(this); join = j

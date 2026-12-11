@@ -187,6 +187,13 @@ object Kit {
             val n = Love.brought(a)
             body(a, box, if (n > 0) "Your invite code: $code · you've brought $n friend${if (n == 1) "" else "s"} 🏆" else "Your invite code: $code. Friends type it once and you get the credit 🏆", 14f, Pal.navy)
         }
+        box.addView(LinearLayout(a).apply { gravity = android.view.Gravity.CENTER
+            for ((t, art, need) in listOf(Triple("Silver Pin", R.drawable.keepsake_pin, 5), Triple("Gold Crown", R.drawable.keepsake_crown, 20))) { val got = Love.friends(a) >= need
+                addView(android.widget.ImageView(a).apply { setImageResource(art); alpha = if (got) 1f else 0.35f; if (!got) colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) }) }, LinearLayout.LayoutParams(a.dpi(30), a.dpi(30)).apply { marginStart = a.dpi(8) })
+                addView(a.label(t, 14f, Pal.navy).apply { alpha = if (got) 1f else 0.35f; setPadding(a.dpi(6), 0, a.dpi(8), 0) }) }
+        }, lin(MATCH, WRAP).apply { topMargin = a.dpi(12) })
+        box.addView(a.label(Love.ladderLine(a), 13.5f, Pal.rust).apply { gravity = android.view.Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = a.dpi(6) })
+        if (Love.canThankFriend(a)) box.addView(a.label("Got a friend's code? Type it here ›", 14.5f, Pal.rust).apply { gravity = android.view.Gravity.CENTER; setPadding(0, a.dpi(12), 0, a.dpi(2)); setOnClickListener { dlg.dismiss(); inviteAsk(a) } }, lin(MATCH, WRAP))
         btn(a, box, "Send the app itself", true, 18) { dlg.dismiss(); if (!ShareApp.sendApk(a)) ShareApp.send(a) }
         body(a, box, "Or the OWO DROP way: open Drop zone and your friend taps \"Get app for Android\" on the page. No data at all.", 13.5f)
         box.addView(a.quiet("Send a link instead") { dlg.dismiss(); ShareApp.send(a) }, lin(MATCH, WRAP))
@@ -213,6 +220,17 @@ object Kit {
                     if (r == null) { dlg.dismiss(); toast(a, "Done! Your friend just got a trophy 🏆") } else { why.text = r; why.visibility = View.VISIBLE } } }
         }
         box.addView(a.quiet("No, I found it myself") { dlg.dismiss() }, lin(MATCH, WRAP))
+        dlg.show()
+    }
+    /** a keepsake reached (5 friends = Silver Pin, 20 = Gold Crown): shown once, a proper moment */
+    fun keepsake(a: Activity, tier: Int) {
+        val (dlg, box) = a.openSheet()
+        if (tier >= 20 && !Perk.on) dlg.setOnDismissListener { if (!a.isFinishing) a.recreate() }   // board in First Class
+        box.addView(android.widget.ImageView(a).apply { setImageResource(if (tier >= 20) R.drawable.keepsake_crown else R.drawable.keepsake_pin); scaleX = .5f; scaleY = .5f; alpha = 0f; animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(150).setDuration(650).setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start() }, LinearLayout.LayoutParams(a.dpi(150), a.dpi(150)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL })
+        head(a, box, Love.keepsakeTitle(tier), face = false)
+        body(a, box, Love.keepsakeLine(tier, Love.friends(a)) + (if (tier >= 20) "\n\nUpgraded to First Class: gold wings on OWO's plane and a boarding pass for every drop. Champagne not included." else ""), 16f, Pal.navy)
+        btn(a, box, "Show it off", true, 20) { dlg.dismiss(); if (!Keep.shareKeepsake(a, tier)) share(a) }
+        box.addView(a.quiet("Wear it proudly") { dlg.dismiss() }, lin(MATCH, WRAP))
         dlg.show()
     }
     fun cheer(a: Activity) {

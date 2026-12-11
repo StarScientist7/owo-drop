@@ -39,6 +39,11 @@ object NetUtil {
 /** Opens this phone's own network. 5 GHz when the phone allows it, else whatever band works. */
 @SuppressLint("MissingPermission")
 class Host(private val c: Context) {
+    companion object {   // old-phone mode: open the drop on 2.4 GHz so phones/laptops without 5 GHz can see it
+        private fun p(c: Context) = c.getSharedPreferences("net", Context.MODE_PRIVATE)
+        fun oldPhones(c: Context) = p(c).getBoolean("oldPhones", false)
+        fun setOldPhones(c: Context, on: Boolean) = p(c).edit().putBoolean("oldPhones", on).apply()
+    }
     private val m = c.getSystemService(WifiP2pManager::class.java)
     private val ch = m.initialize(c, Looper.getMainLooper(), null)
     private val h = Handler(Looper.getMainLooper())
@@ -56,7 +61,7 @@ class Host(private val c: Context) {
                 override fun onFailure(reason: Int) {
                     if (stopped) return
                     when {
-                        band == WifiP2pConfig.GROUP_OWNER_BAND_5GHZ -> create(WifiP2pConfig.GROUP_OWNER_BAND_AUTO, 2)
+                        band != WifiP2pConfig.GROUP_OWNER_BAND_AUTO -> create(WifiP2pConfig.GROUP_OWNER_BAND_AUTO, 2)
                         triesLeft > 0 -> { m.removeGroup(ch, null); h.postDelayed({ create(band, triesLeft - 1) }, 1500) }
                         else -> done(null, if (reason == WifiP2pManager.BUSY) "Wi-Fi is busy. Is the phone's hotspot on? Turn it off and try again."
                             else "Couldn't open the drop network (code $reason). Is Wi-Fi switched on?")
@@ -65,7 +70,7 @@ class Host(private val c: Context) {
             })
         }
         m.removeGroup(ch, null)
-        h.postDelayed({ if (!stopped) create(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, 1) }, 600)
+        h.postDelayed({ if (!stopped) create(if (oldPhones(c)) WifiP2pConfig.GROUP_OWNER_BAND_2GHZ else WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, 1) }, 600)
     }
 
     private fun info(ssid: String, pass: String, tries: Int, done: (Hub.Net?, String?) -> Unit) {
@@ -85,6 +90,8 @@ class Host(private val c: Context) {
  *  if that fails, as a normal Wi-Fi network (Android asks you once to allow it). */
 @SuppressLint("MissingPermission")
 class Join(private val c: Context) {
+    private val t00 = System.currentTimeMillis()
+    private fun log(m: String) { if (BuildConfig.DEBUG) try { java.io.File(c.filesDir, "join.log").appendText("${(System.currentTimeMillis() - t00) / 100 / 10.0}s $m\n") } catch (_: Exception) {} }
     private val m = c.getSystemService(WifiP2pManager::class.java)
     private val ch = m.initialize(c, Looper.getMainLooper(), null)
     private val cm = c.getSystemService(ConnectivityManager::class.java)
@@ -100,18 +107,20 @@ class Join(private val c: Context) {
         m.cancelConnect(ch, null); m.removeGroup(ch, null)
         h.postDelayed({
             m.connect(ch, cfg, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() {}
-                override fun onFailure(reason: Int) { if (!over) plain(ssid, pass, ::end) }
+                override fun onSuccess() { log("p2p connect accepted") }
+                override fun onFailure(reason: Int) { log("p2p connect failed $reason"); if (!over) plain(ssid, pass, ::end) }
             })
             val start = System.currentTimeMillis()
             fun poll() {
                 if (over || finished) return
                 Thread {
-                    val ok = reachable(null)
+                    val ok = reachable(null); log("p2p reach $ok")
                     h.post {
                         when {
                             ok -> end(true, null)
-                            System.currentTimeMillis() - start > 16000 -> { m.cancelConnect(ch, null); plain(ssid, pass, ::end) }
+                            System.currentTimeMillis() - start > 16000 -> {   // leave the half-joined Wi-Fi Direct group first: two links on 192.168.49.x
+                                m.cancelConnect(ch, null); m.removeGroup(ch, null)   //  (Android 16 keeps a dead p2p0) and nothing gets through
+                                h.postDelayed({ plain(ssid, pass, ::end) }, 1500) }
                             else -> h.postDelayed({ poll() }, 900)
                         }
                     }
@@ -122,28 +131,76 @@ class Join(private val c: Context) {
     }
 
     private var plainTried = false
+    /** A quick look first: if a fresh scan can't see the drop, say so now instead of making Android search for a
+     *  minute (and then show its own "the application cancelled" box). If the scan can't be trusted, Android searches. */
+    @Suppress("DEPRECATION")
     private fun plain(ssid: String, pass: String, end: (Boolean, String?) -> Unit) {
         if (plainTried || over) return
         plainTried = true
+        val wm = c.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val asked = System.currentTimeMillis()
+        try { wm.startScan() } catch (_: Exception) {}
+        h.postDelayed({
+            if (over) return@postDelayed
+            val res = try { wm.scanResults } catch (_: Exception) { null }.orEmpty()
+            val now = android.os.SystemClock.elapsedRealtime()
+            val fresh = res.filter { now - it.timestamp / 1000 < 30000 }   // seen in the last 30 s
+            val seen = res.any { it.SSID == ssid || it.wifiSsid?.toString()?.trim('"') == ssid }
+            log("scan ${res.size} results, ${fresh.size} fresh, drop seen $seen (${System.currentTimeMillis() - asked} ms)")
+            if (!seen && fresh.size >= 2) end(false, "Can't find that drop. Is it still open on the other phone? Move closer and scan again.")
+            else plainJoin(ssid, pass, end)
+        }, 4000)
+    }
+
+    private fun plainJoin(ssid: String, pass: String, end: (Boolean, String?) -> Unit) {
+        log("plain start")
         val spec = WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(pass).build()
         val req = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(spec).build()
         val k = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(n: Network) { Thread { val t0 = System.currentTimeMillis(); var ok = reachable(n); while (!ok && !over && System.currentTimeMillis() - t0 < 15000) { Thread.sleep(1000); ok = reachable(n) }; h.post { if (ok) { network = n; end(true, null) } else end(false, "Joined, but the drop didn't answer.") } }.start() }
-            override fun onUnavailable() { h.post { end(false, "Couldn't join the drop. Move closer and scan again.") } }
+            override fun onAvailable(n: Network) { log("plain available ${cm.getLinkProperties(n)?.linkAddresses}"); Thread { val t0 = System.currentTimeMillis(); var ok = reachable(n); while (!ok && !over && System.currentTimeMillis() - t0 < 15000) { Thread.sleep(1000); ok = reachable(n) }; h.post { if (ok) { network = n; end(true, null) } else end(false, "Joined, but the drop didn't answer.") } }.start() }
+            override fun onUnavailable() { log("plain unavailable"); h.post { end(false, "Couldn't join the drop. Move closer and scan again.") } }
         }
         cb = k
-        cm.requestNetwork(req, k, 45000)
+        cm.requestNetwork(req, k)   // no timeout of ours: cutting Android off makes it show "the application cancelled"
     }
 
     private fun reachable(n: Network?) = try {
         NetUtil.open(n, "http://${NetUtil.GO_IP}:${NetUtil.PORT}/api/info", 1500).run { val ok = responseCode == 200; disconnect(); ok }
-    } catch (_: Exception) { false }
+    } catch (e: Exception) { log("reach ${if (n == null) "p2p" else "net"} failed: ${e.javaClass.simpleName} ${e.message?.take(90)}"); false }
 
     fun leave() {
         over = true
         cb?.let { try { cm.unregisterNetworkCallback(it) } catch (_: Exception) {} }; cb = null
         try { m.cancelConnect(ch, null); m.removeGroup(ch, null) } catch (_: Exception) {}
         h.postDelayed({ try { ch.close() } catch (_: Exception) {} }, 800)
+    }
+}
+
+/** A drop network left open when the app was killed (force-stop, update, reinstall): Android keeps the group up
+ *  with nobody serving it. Closed on the next start, only if it's ours ("-OWO " in the name) and no drop is running. */
+@SuppressLint("MissingPermission")
+object Leftover {
+    private fun idle() = DropService.running == null && Hub.mode == ""
+    fun close(c: Context) {
+        if (!idle()) return
+        try {
+            val m = c.getSystemService(WifiP2pManager::class.java) ?: return
+            val ch = m.initialize(c, Looper.getMainLooper(), null) ?: return
+            m.requestGroupInfo(ch) { g ->
+                if (g != null && g.isGroupOwner && g.networkName?.contains("-OWO ") == true && idle())
+                    m.removeGroup(ch, object : WifiP2pManager.ActionListener {
+                        override fun onSuccess() { if (BuildConfig.DEBUG) android.util.Log.i("OwoDrop", "closed leftover ${g.networkName}"); ch.close() }
+                        override fun onFailure(r: Int) { ch.close() } })
+                else ch.close()
+            }
+        } catch (_: Exception) {}
+    }
+}
+
+/** wakes the app right after an update or reinstall, so a leftover drop network closes without opening the app */
+class ReplacedReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(c: Context, i: android.content.Intent) {
+        val p = goAsync(); Leftover.close(c.applicationContext); Handler(Looper.getMainLooper()).postDelayed({ p.finish() }, 3000)
     }
 }

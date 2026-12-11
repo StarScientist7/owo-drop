@@ -11,6 +11,7 @@ import java.io.File
 class OwoApp : Application() {
     override fun onCreate() {
         super.onCreate(); Crash.install(this)
+        Leftover.close(this)   // a drop network the last run left open (app killed) closes now
         // Fredoka (SIL OFL) for the wordmark and big titles
         try { DISPLAY = android.graphics.Typeface.Builder(assets, "fonts/fredoka.ttf").setFontVariationSettings("'wght' 650").build() } catch (_: Exception) {}
     }

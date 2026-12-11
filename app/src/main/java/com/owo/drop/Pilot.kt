@@ -63,6 +63,7 @@ class Pilot(c: Context) : View(c) {
     private var cloudDrift = 0f
     private val bodyShade = LinearGradient(0f, -6f, 0f, 6f, intArrayOf(0xFFFFB27D.toInt(), Pal.orange, 0xFFD9622B.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
     private val wingShade = LinearGradient(0f, -14f, 0f, -10f, intArrayOf(Pal.WHITE, 0xFFD6E4EE.toInt()), null, Shader.TileMode.CLAMP)
+    private val goldWing = LinearGradient(0f, -14f, 0f, -10f, intArrayOf(0xFFFFF1B0.toInt(), 0xFFE8B23A.toInt()), null, Shader.TileMode.CLAMP)   // First Class
     private val propShine = RadialGradient(21.2f, 0f, 10f, intArrayOf(0x66FFFFFF, 0x228AA3B5, 0x00000000), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
     private var throttle = 0.65f; private var throttleTo = 0.65f; private var throttleIn = 3f   // he takes it easy sometimes
     private var night = false
@@ -411,7 +412,7 @@ class Pilot(c: Context) : View(c) {
             val w1 = sin(t * 14f) * 2.2f; val w2 = sin(t * 14f + 1.6f) * 2.8f
             path.reset(); path.moveTo(-17f, -5.5f); path.quadTo(-24f, -7f + w1, -31f, -6f + w2); path.lineTo(-30.5f, -3.5f + w2); path.quadTo(-24f, -4.2f + w1, -17f, -3f); path.close(); cv.drawPath(path, p)
         }
-        p.color = 0xFFE09460.toInt(); cv.drawRoundRect(-9f - b * 2f, 3f, 11f - b * 2f, 6.8f + abs(b) * 1.5f, 2f, 2f, p)   // lower wing (in shade)
+        p.color = if (Perk.on) 0xFFC9962A.toInt() else 0xFFE09460.toInt(); cv.drawRoundRect(-9f - b * 2f, 3f, 11f - b * 2f, 6.8f + abs(b) * 1.5f, 2f, 2f, p)   // lower wing (in shade)
         p.color = Pal.RUST
         path.reset(); path.moveTo(-25f, -3f); path.lineTo(-29.5f, -13f); path.lineTo(-23.5f, -13f); path.lineTo(-19f, -4f); path.close(); cv.drawPath(path, p)   // tail fin
         cv.drawRoundRect(-31f, -1.2f, -20f, 1.8f, 1.5f, 1.5f, p)                           // tailplane
@@ -427,7 +428,8 @@ class Pilot(c: Context) : View(c) {
         else { p.style = Paint.Style.FILL; p.color = 0x5514324A; cv.drawRoundRect(-19f, -8f, -8f, -5f, 2f, 2f, p) }   // empty seat
         // upper wing + struts
         val wx = b * 3f
-        p.style = Paint.Style.FILL; p.shader = wingShade; cv.drawRoundRect(-6f + wx, -14f, 15f + wx, -10f, 2f, 2f, p); p.shader = null
+        p.style = Paint.Style.FILL; p.shader = if (Perk.on) goldWing else wingShade; cv.drawRoundRect(-6f + wx, -14f, 15f + wx, -10f, 2f, 2f, p); p.shader = null
+        if (Perk.on) { p.color = 0xCCFFFFFF.toInt(); val tw = 0.5f + 0.5f * sin(t * 4f); cv.drawCircle(13f + wx, -12f, 0.6f + 0.6f * tw, p) }   // a glint on the gold
         p.style = Paint.Style.STROKE; p.strokeWidth = 1.1f; p.color = Pal.NAVY
         cv.drawLine(-2f + wx, -10f, -2f, -5.5f, p); cv.drawLine(11f + wx, -10f, 11f, -5.5f, p)
         // nose + propeller

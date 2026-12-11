@@ -12,6 +12,9 @@ import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import android.widget.FrameLayout
 
+/** DROP's perk for the Gold Crown (20 friends): First Class, gold wings on OWO's plane and a boarding-pass drop screen */
+object Perk { var on = false }
+
 object Pal {
     // Fixed colours: OWO himself, QR codes, the party sky and anything drawn on a fixed colour
     const val NAVY = 0xFF14324A.toInt()
@@ -35,7 +38,7 @@ object Pal {
     var dropCard = 0; var edge = 0
     init { set(false) }
 
-    fun sync(c: Context) = set((c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+    fun sync(c: Context): Boolean { Perk.on = Love.friends(c) >= 20; return set((c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES) }
 
     /** true when the theme changed */
     fun set(night: Boolean): Boolean {

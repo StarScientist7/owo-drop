@@ -9,7 +9,7 @@ private fun Canvas.sky(w: Float, h: Float) {
     drawRoundRect(RectF(2f, 2f, w - 2f, h - 2f), 22f, 22f, p)
 }
 /** sunset glow (orange, peach, pale gold) into the spare space below [end] */
-private fun Canvas.sunset(w: Float, h: Float, end: Float) = glow(w, h, h - 2f, end + 6f, intArrayOf(Pal.orange, Pal.peach, 0xFFFFC66B.toInt()), 22f, 0xB4)
+private fun Canvas.sunset(w: Float, h: Float, end: Float) = glow(w, h, h - 2f, end + 6f, (if (Perk.on) intArrayOf(0xFFB8860B.toInt(), 0xFFFFE08A.toInt(), 0xFFB8860B.toInt()) else intArrayOf(Pal.orange, Pal.peach, 0xFFFFC66B.toInt())), 22f, 0xB4)
 /** a soft cloud */
 private fun Canvas.cloud(x: Float, y: Float, s: Float) {
     for ((dx, dy, r) in listOf(Triple(0f, 0f, 9f), Triple(10f, -5f, 11f), Triple(21f, 0f, 8f))) dot(x + dx * s, y + dy * s, r * s, 0xCCFFFFFF.toInt())

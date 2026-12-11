@@ -7,10 +7,13 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "1.0.3"
+    const val FOR = "1.1"
     val ITEMS: List<Pair<String, String>> = listOf(
-        "Joins more patiently" to "Some phones take a few seconds to settle on a drop's Wi-Fi. OWO now waits up to 15 seconds instead of giving up.",
-        "Replies from STAR" to "Write to STAR from Support & feedback and the reply now waits for you until you tap Thanks.")
+        "Friend keepsakes" to "Bring 5 friends to OWO for a Silver Pin, 20 for a Gold Crown. Each phone counts once, so your cousin's three tablets count as one.",
+        "Gold Crown perk" to "First Class: gold wings on OWO's plane and a boarding pass for every drop. Champagne not included. Widgets glow gold too.",
+        "Show it off" to "Every keepsake comes with a card to share, with your code on it.",
+        "Works on newer phones" to "Catching with the app now works on Android 16, and trying to join a drop that has closed now fails cleanly.",
+        "Old phones welcome" to "Friend can't see the drop? Tap old-phone mode on the drop card (2.4 GHz). The password now shows on the card, and party photos show who sent them.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")

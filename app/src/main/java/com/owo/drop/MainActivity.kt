@@ -86,8 +86,9 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ the OWO kit
     /** one gentle thing at a time on Home: sorry-note after a crash, friend cheer, invite ask, or a tip ask */
     private fun nudges() {
-        val v = root
+        val v = root; var ks = 0
         if (Crash.unseen(this)) v.post { if (!isFinishing) Kit.crash(this) }
+        else if (wasWelcomed && Love.newKeepsake(this).also { ks = it } > 0) v.post { if (!isFinishing) Kit.keepsake(this, ks) }
         else if (Love.newFriends(this) > 0) v.post { if (!isFinishing) Kit.cheer(this) }
         else if (wasWelcomed && Love.shouldAskInvite(this)) v.post { if (!isFinishing && screen == "home") Kit.inviteAsk(this) }
         else if (wasWelcomed && !WhatsNew.shownNow && TipJar.due(this)) v.post { if (!isFinishing && screen == "home") Kit.tip(this) }
@@ -112,6 +113,7 @@ class MainActivity : Activity() {
             Stop("drop", "Pick photos, videos, apps or whole folders. OWO DROP opens its own little Wi-Fi: your friend scans the code and catches them. No data, no internet.", { listOfNotNull(dropCardV) }),
             Stop("catch", "Getting files? Scan your friend's code. Or tap Let someone send to me, so even an iPhone or laptop can drop to you from its browser.", { listOfNotNull(catchCardV) }),
             Stop("party drop", "At a party, wedding or class trip: everyone adds their pics to one album and gets everyone else's. No more \"send me the pics\".", { listOfNotNull(partyV) }),
+            Stop("keepsakes", "Friends who type your invite code earn you keepsakes: 5 friends get you the Silver Pin, 20 get you the Gold Crown plus First Class. Your code and how close you are live under the paper plane.", { listOfNotNull(toolsV) }),
             Stop("share and  i ", "The paper plane shares OWO DROP with a friend. The  i  holds updates, back up, Support OWO and this tour again.", { listOfNotNull(toolsV) }))) }
     }
 
@@ -162,7 +164,7 @@ class MainActivity : Activity() {
         when {
             w == null && qr.startsWith("http://${NetUtil.GO_IP}") -> say("That's step 2, for iPhones. Scan the first code instead.")
             w == null || !w.first.startsWith("DIRECT-") || !w.first.contains("OWO") -> say("That's not an OWO DROP code.")
-            else -> needPerms { if (wifiOn()) { landedShown = false; DropService.join(this, w.first, w.second); show("joining") } }
+            else -> needPerms { if (wifiOn()) { landedShown = false; errBox?.dismiss(); errBox = null; DropService.join(this, w.first, w.second); show("joining") } }
         }
     }
 
@@ -331,11 +333,13 @@ class MainActivity : Activity() {
         page.addView(text("Nothing lands without your yes.", 14f, Pal.ink2).apply { gravity = Gravity.CENTER })
     }
 
+    private var errBox: AlertDialog? = null   // the last error, closed when a new join starts so it never sits on a good one
+
     /** redraws the moving parts of the current screen */
     private fun refresh() {
         if (Hub.error.isNotEmpty()) {
             val e = Hub.error; Hub.error = ""
-            AlertDialog.Builder(this).setMessage(e).setPositiveButton("OK", null).show()
+            errBox?.dismiss(); errBox = AlertDialog.Builder(this).setMessage(e).setPositiveButton("OK", null).show()
             if (screen != "home" && Hub.mode == "") show("home")
             return
         }
@@ -367,11 +371,31 @@ class MainActivity : Activity() {
         val catching = screen == "catchhost"
         if (net == null) { waitView(d, Hub.status.ifBlank { "Opening your drop network…" }); return }
         val qrCard = card(Pal.white).apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dpi(20), dpi(20), dpi(20), dpi(18)) }
+        val first = Perk.on       // Gold Crown: the drop screen becomes a First Class boarding pass
+        if (first) {
+            qrCard.background = round(Pal.white, 26f, 0xFFD4A537.toInt(), 2.5f)
+            qrCard.addView(row().apply { gravity = Gravity.CENTER_VERTICAL
+                addView(text("✈ FIRST CLASS", 13f, 0xFFB8892A.toInt(), HEAD).apply { letterSpacing = 0.18f }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text("BOARDING PASS", 11f, Pal.ink2, MED).apply { letterSpacing = 0.18f }) }, lp(-1, -2).apply { bottomMargin = dpi(12) })
+        }
         val code = if (step2) net.url else net.wifiQr
         qrCard.addView(ImageView(this).apply { setImageBitmap(qr(code)); background = round(Pal.WHITE, 18f, Pal.orange, 3f); setPadding(dpi(8), dpi(8), dpi(8), dpi(8))
             contentDescription = if (step2) "Code that opens the drop page" else "Code to join the drop network" }, lp(dpi(212), dpi(212)))
         qrCard.addView(text(if (step2) "Step 2: open the drop" else if (catching) "Scan to send to me" else "Scan to catch", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
-        qrCard.addView(text(if (step2) "Or type ${net.url.removePrefix("http://")} in the browser" else "Network: ${net.ssid}", 13f, Pal.ink2).apply { gravity = Gravity.CENTER })
+        qrCard.addView(text(if (step2) "Or type ${net.url.removePrefix("http://")} in the browser" else "Network: ${net.ssid}\nPassword: ${net.pass}", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setTextIsSelectable(true) })
+        if (step2) qrCard.addView(text("Phone asks \"stay connected?\" Tap Yes. Browser says \"not secure\"? Tap Continue to site. It's just the phone next to you, no internet involved.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, 0) })
+        if (!step2) { val old = Host.oldPhones(this)
+            qrCard.addView(text(if (old) "Old-phone mode on: 2.4 GHz, slower but grandpa-friendly. Back to 5 GHz ›" else "Friend's phone can't see the network? Try old-phone mode (2.4 GHz) ›", 13f, Pal.rust, MED).apply {
+                gravity = Gravity.CENTER; setPadding(0, dpi(8), 0, 0); isClickable = true
+                setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("Files are flying. Switch when they land.") else { Host.setOldPhones(this@MainActivity, !old); DropService.running?.reopen(); refresh() } } }) }
+        if (first) {
+            qrCard.addView(View(this).apply { background = round(0, 1f, 0xFFD4A537.toInt(), 1.5f, dashed = true) }, lp(-1, dpi(3)).apply { topMargin = dpi(14) })   // tear here
+            qrCard.addView(row().apply {
+                fun stub(k: String, v: String) = col(0, 0, 0, 0).apply { addView(text(k, 10f, Pal.ink2, MED).apply { letterSpacing = 0.15f }); addView(text(v, 15f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }) }
+                addView(stub("FROM", NetUtil.deviceName(this@MainActivity)), LinearLayout.LayoutParams(0, -2, 1.4f))
+                addView(stub("TO", "Next to you"), LinearLayout.LayoutParams(0, -2, 1.2f))
+                addView(stub("SEAT", "1A"), LinearLayout.LayoutParams(0, -2, 0.6f)) }, lp(-1, -2).apply { topMargin = dpi(10) })
+        }
         val tips = row().apply { setPadding(0, dpi(14), 0, 0) }
         tips.addView(tip("Has OWO DROP", "Tap Catch, scan, done.", Pal.paleBlue), LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dpi(5) })
         tips.addView(tip("iPhone or laptop", "Scan with the camera, join, then scan step 2.", Pal.palePeach), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(5) })
@@ -428,7 +452,7 @@ class MainActivity : Activity() {
             c.addView(ImageView(this).apply { setImageBitmap(qr(if (step2) net.url else net.wifiQr)); contentDescription = "Code to join the party" }, lp(dpi(112), dpi(112)))
             c.addView(col(12, 0, 0, 0).apply {
                 addView(text(if (step2) "Step 2: open the party" else "Friends scan to join", 16f, Pal.NAVY, HEAD))
-                addView(text(if (step2) net.url.removePrefix("http://") else "OWO DROP: Catch › Scan. iPhone: camera, then step 2.", 12f, Pal.INK2))
+                addView(text(if (step2) net.url.removePrefix("http://") + "\nStay connected? Yes. Not secure? Continue to site." else "OWO DROP: Catch › Scan. iPhone: camera, then step 2.\nWi-Fi: ${net.ssid} · ${net.pass}", 12f, Pal.INK2))
                 addView(text(if (step2) "Back to step 1" else "Show step 2", 13f, Pal.RUST, MED).apply { setPadding(0, dpi(8), 0, dpi(4)); isClickable = true; setOnClickListener { step2 = !step2; refresh() } })
             }, LinearLayout.LayoutParams(0, -2, 1f))
             d.addView(c, lp(-1, -2).apply { topMargin = dpi(12) })

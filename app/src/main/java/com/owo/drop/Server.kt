@@ -106,7 +106,8 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         .put("files", JSONArray().apply { Hub.items.forEach { put(JSONObject().put("name", it.name).put("size", it.size).put("mime", it.mime)) } })
         .apply { if (Hub.mode == "party") {
             put("party", Hub.partyName); put("friends", Hub.friendsIn())
-            put("album", JSONArray().apply { Hub.album.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("size", it.size).put("mime", it.mime).put("from", it.from)) } })
+            put("album", JSONArray().apply { val host = NetUtil.deviceName(c)   // the host's own pics are "You" only on the host
+                Hub.album.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("size", it.size).put("mime", it.mime).put("from", if (it.from == "You") host else it.from)) } })
         } }
 
     private fun file(out: OutputStream, item: Hub.Item?, range: String?, who: String) {
