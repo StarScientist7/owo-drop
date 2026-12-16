@@ -7,13 +7,9 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "1.3"
+    const val FOR = "1.3.1"
     val ITEMS: List<Pair<String, String>> = listOf(
-        "Pick your folder" to "Choose where caught files land, in i. Downloads, Documents, wherever you like.",
-        "Send a note" to "Drop a link, a number or a shopping list. It pops up on their screen, ready to copy.",
-        "Fresh no-app page" to "Friends without OWO DROP get a cleaner page in their browser, the same one DROP for PC uses.",
-        "Now on Windows too" to "OWO DROP for PC flies to Windows laptops now. Your Windows friends just ran out of excuses.",
-        "Your counts, your call" to "New switch in i: turn the anonymous daily counts off any time. No names, files or messages were ever in them.")
+        "Counts, explained" to "Switching the anonymous counts off now shows you first what they're for. Saying no is still one tap. OWO may sigh about it once in a while.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")
