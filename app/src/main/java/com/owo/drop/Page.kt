@@ -1,6 +1,7 @@
 package com.owo.drop
 
-/** The page an iPhone or laptop sees after scanning: no app needed. Same Sky Drop look as the app. */
+/** The page an iPhone or laptop sees after scanning: no app needed. Same Sky Drop look as the app.
+ *  GENERATED from owo-drop-pc/owodrop/ui/browser.html by owo-drop-pc/tools/sync-browser-page.py: edit that file, not this one. */
 object Page {
     val html = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>OWO DROP</title>
@@ -29,24 +30,27 @@ main{padding:16px;max-width:560px;margin:0 auto;display:flex;flex-direction:colu
 <main>
 <a class="btn" id="all" href="/all.zip" hidden>Download all</a>
 <div class="list" id="list" hidden></div>
-<p class="keep" id="keep" hidden>Browser says a file "can't be downloaded securely"? Tap <b>Keep</b>. It's coming from the phone next to you, not the internet.</p>
+<p class="keep" id="keep" hidden>Browser says a file "can't be downloaded securely"? Tap <b>Keep</b>. It's coming from the <span class="dev">phone</span> next to you, not the internet.</p>
 <div class="who" id="who" hidden></div><div class="grid" id="grid" hidden></div>
 <label class="up" id="upl"><b id="upt">Send something back</b><small>Pick photos or files from this device</small>
 <input id="u" type="file" multiple hidden><div class="bar" id="bar" hidden><i id="bi"></i></div></label>
 <div id="st"></div>
 <div class="app" id="app" hidden><div style="flex:1"><b>On Android?</b> Get OWO DROP right here, no internet needed. It's faster with the app. <small>(Android 10 or newer)</small></div><a href="/owo-drop.apk">Get app</a></div>
-<div class="foot">Straight from the phone next to you. No internet used.</div>
+<div class="foot">Straight from the <span class="dev">phone</span> next to you. No internet used.</div>
 </main>
 <script>
 const ${'$'}=id=>document.getElementById(id);
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const sz=n=>n<0?'':n>=1073741824?(n/1073741824).toFixed(1)+' GB':n>=1048576?(n/1048576).toFixed(0)+' MB':Math.max(1,n/1024).toFixed(0)+' KB';
-(function(){   // Get app only where it installs (Android 10+). Chrome 110+ always says "Android 10" and hides the real version on http pages, so the box also says what it needs
+function setup(kind){   // the same page comes from a phone or from a computer (OWO DROP for PC): say which
+  if(kind==='pc') document.querySelectorAll('.dev').forEach(e=>e.textContent='computer');
+  // Get app only where it installs (Android 10+). Chrome 110+ always says "Android 10" and hides the real version on http pages, so the box also says what it needs
   const m=/Android (\d+)/.exec(navigator.userAgent); if(!m) return;
   const a=${'$'}('app');
   if(+m[1]<10) a.innerHTML='<div style="flex:1"><b>Your phone is a classic!</b> OWO DROP needs Android 10 or newer, but no stress: this page does it all.</div>';
+  else if(kind==='pc') a.innerHTML='<div style="flex:1"><b>On Android?</b> Get OWO DROP, free with no ads. It\'s faster with the app. <small>(Android 10 or newer)</small></div><a href="/owo-drop.apk">Get app</a>';
   a.hidden=false;
-})();
+}
 let isParty=false;
 function party(j){
   isParty=true; const a=j.album||[]; const n=a.length;
@@ -60,6 +64,7 @@ function party(j){
 }
 function poll(){ fetch('/api/info').then(r=>r.json()).then(j=>{ if(j.mode==='party') party(j); }).catch(()=>{}); }
 fetch('/api/info').then(r=>r.json()).then(j=>{
+  setup(j.kind);
   if(j.mode==='party'){ party(j); setInterval(poll,4000); return; }
   const n=j.files.length, who=esc(j.name);
   if(j.mode==='catch'||!n){ ${'$'}('hi').innerHTML='Send files to <b>'+who+'</b>. They tap yes, and it lands. No data used.'; ${'$'}('upt').textContent='Send to '+j.name; return; }
@@ -69,7 +74,7 @@ fetch('/api/info').then(r=>r.json()).then(j=>{
   ${'$'}('list').hidden=false; ${'$'}('keep').hidden=false;
   ${'$'}('list').innerHTML=j.files.map((f,i)=>'<div class="row">'+(/^(image|video)\//.test(f.mime)?'<img class="th" src="/t/'+i+'" alt="" onerror="this.removeAttribute(\'src\')">':'<div class="th"></div>')+
     '<div class="nm"><div>'+esc(f.name)+'</div><small>'+sz(f.size)+'</small></div><a href="/f/'+i+'" download>Save</a></div>').join('');
-}).catch(()=>{ ${'$'}('hi').textContent='Lost the drop. Are you still on its Wi-Fi?'; });
+}).catch(()=>{ setup(); ${'$'}('hi').textContent='Lost the drop. Are you still on its Wi-Fi?'; });
 function guess(){const u=navigator.userAgent;return /iPhone/.test(u)?'an iPhone':/iPad/.test(u)?'an iPad':/Android/.test(u)?'an Android phone':'a laptop';}
 ${'$'}('u').onchange=async()=>{
   const fs=[...${'$'}('u').files]; if(!fs.length) return;

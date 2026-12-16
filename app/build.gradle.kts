@@ -14,11 +14,13 @@ android {
     namespace = "com.owo.drop"
     compileSdk = 34
     defaultConfig {
+        // Play build: ./gradlew bundleRelease -Pplay=true (no self-updater, no install permission)
+        buildConfigField("boolean", "PLAY", (project.findProperty("play") == "true").toString())
         applicationId = "com.owo.drop"
         minSdk = 29          // Wi-Fi Direct groups with our own name/password need Android 10
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.2"
+        versionCode = 8
+        versionName = "1.3"
     }
     signingConfigs {
         if (keyProps.containsKey("storeFile")) create("release") {
@@ -29,6 +31,9 @@ android {
         }
     }
     buildFeatures { buildConfig = true }
+    if (project.findProperty("play") == "true") sourceSets.getByName("release").manifest.srcFile("src/play/AndroidManifest.xml")
+    // STAR rule: a Play build must NEVER become a website/GitHub APK
+    if (project.findProperty("play") == "true") gradle.taskGraph.whenReady { if (allTasks.any { it.project == project && it.name.matches(Regex("package(Release|Debug)")) }) throw GradleException("Play builds are .aab only: run bundleRelease -Pplay=true. Website APKs come from a normal build.") }
     buildTypes {
         release {
             isMinifyEnabled = false

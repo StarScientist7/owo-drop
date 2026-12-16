@@ -7,13 +7,13 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "1.2"
+    const val FOR = "1.3"
     val ITEMS: List<Pair<String, String>> = listOf(
-        "Drop to computers" to "Get OWO DROP for PC and your computer shows up under Computers on this Wi-Fi. Tap it, pick files, done. Tell your laptop friends: OWO now flies to desks too.",
-        "Same Wi-Fi mode" to "Laptop on the same Wi-Fi as you? Send without switching networks, so the laptop keeps its internet.",
-        "Trusted computers" to "When a computer ticks Trust, your next drops to it land without asking.",
-        "Speed meter" to "Watch your files fly in MB/s, with the average at the end. Bragging rights included.",
-        "Smoother landings" to "Saying No thanks to a drop no longer sets off the victory fireworks.")
+        "Pick your folder" to "Choose where caught files land, in i. Downloads, Documents, wherever you like.",
+        "Send a note" to "Drop a link, a number or a shopping list. It pops up on their screen, ready to copy.",
+        "Fresh no-app page" to "Friends without OWO DROP get a cleaner page in their browser, the same one DROP for PC uses.",
+        "Now on Windows too" to "OWO DROP for PC flies to Windows laptops now. Your Windows friends just ran out of excuses.",
+        "Your counts, your call" to "New switch in i: turn the anonymous daily counts off any time. No names, files or messages were ever in them.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")

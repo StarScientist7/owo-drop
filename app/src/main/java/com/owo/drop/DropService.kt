@@ -174,6 +174,15 @@ class DropService : Service() {
         }.start()
     }
 
+    /** the screen wrote a note for a phone in "Let someone send to me" */
+    fun sendNote(note: String) {
+        Thread {
+            val msg = try { Catcher.sendNote(this, join?.network, note, Hub.peerName) { stopping } } catch (e: Exception) { "That didn't go through. Stay close and try again." }
+            Hub.status = "sent:$msg"; Hub.changed()
+            main.post { leaveJoin() }
+        }.start()
+    }
+
     private fun leaveJoin() { join?.leave(); join = null; joinedInfo = null; if (host == null) stopSelfSoft() }
 
     private fun offered(o: Hub.Offer) {
@@ -181,8 +190,8 @@ class DropService : Service() {
             Hub.changed()
             val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
             val n = Notification.Builder(this, "offer").setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}")
-                .setContentText("${mb(o.total)} · tap to catch them").setContentIntent(open).setAutoCancel(true).build()
+                .setContentTitle(if (o.text.isNotEmpty()) "${o.from.replaceFirstChar { it.uppercase() }} wants to send you a note" else "${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}")
+                .setContentText(if (o.text.isNotEmpty()) "Tap to read it" else "${mb(o.total)} · tap to catch them").setContentIntent(open).setAutoCancel(true).build()
             getSystemService(NotificationManager::class.java).notify(3, n)
             main.postDelayed({ if (o.state == "wait") { o.state = "no"; Hub.changed() } }, 120_000)   // unanswered offers expire
         }

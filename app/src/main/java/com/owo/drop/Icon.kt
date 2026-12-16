@@ -27,6 +27,7 @@ class Icon(c: Context, private val kind: String, private val color: Int, private
             "refresh" -> { path.addArc(5f, 5f, 19f, 19f, -60f, 300f); path.moveTo(15.5f, 3.5f); path.lineTo(16f, 6.9f); path.lineTo(12.6f, 7.6f) }
             "save" -> { path.addRoundRect(4f, 4f, 20f, 20f, 3f, 3f, Path.Direction.CW); path.moveTo(12f, 8f); path.lineTo(12f, 15f); path.moveTo(9f, 12f); path.lineTo(12f, 15f); path.lineTo(15f, 12f) }
             "compass" -> { path.addCircle(12f, 12f, 9f, Path.Direction.CW); path.moveTo(15.5f, 8.5f); path.lineTo(13.2f, 13.2f); path.lineTo(8.5f, 15.5f); path.lineTo(10.8f, 10.8f); path.close() }
+            "pen" -> { path.moveTo(5f, 19f); path.lineTo(6f, 15f); path.lineTo(15.5f, 5.5f); path.lineTo(18.5f, 8.5f); path.lineTo(9f, 18f); path.close(); path.moveTo(13.5f, 7.5f); path.lineTo(16.5f, 10.5f) }
             "check" -> { path.moveTo(5f, 12.5f); path.lineTo(10f, 17.5f); path.lineTo(19f, 7f) }
         }
         cv.drawPath(path, p); cv.restore()

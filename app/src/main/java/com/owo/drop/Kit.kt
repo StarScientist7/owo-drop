@@ -136,7 +136,27 @@ object Kit {
         }
         skyRow.addView(seg, lin(0, WRAP, 1f))
         box.addView(skyRow, lin(MATCH, WRAP))
+        // receiving, like LocalSend: where files land, and whether photos/videos go to the gallery
+        val saveRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(10), 0, a.dpi(6)); isClickable = true
+            contentDescription = "Save to ${Saver.where(a)}. Tap to pick a folder"
+            setOnClickListener { dlg.dismiss(); try { a.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 40) }
+                catch (_: Exception) { android.widget.Toast.makeText(a, "This phone has no folder picker.", android.widget.Toast.LENGTH_LONG).show() } } }
+        saveRow.addView(a.label("Save to", 13f, Pal.ink2, HEAD), lin(a.dpi(78), WRAP))
+        saveRow.addView(a.label("📁 ${Saver.where(a)}", 13.5f, Pal.navy).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }, lin(0, WRAP, 1f))
+        if (Saver.tree(a) != null) saveRow.addView(a.label("Reset", 13f, Pal.rust, HEAD).apply { setPadding(a.dpi(10), a.dpi(6), 0, a.dpi(6)); isClickable = true
+            contentDescription = "Back to Download, OWO DROP"
+            setOnClickListener { Saver.setTree(a, null); dlg.dismiss(); about(a, onTour, onUpdate, onShare, onLook) } })
+        else saveRow.addView(a.label("Change ›", 13f, Pal.rust, HEAD), lin(WRAP, WRAP))
+        box.addView(saveRow, lin(MATCH, WRAP))
+        val galRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(4), 0, a.dpi(6)) }
+        galRow.addView(a.label("Photos and videos go to the gallery", 13.5f, Pal.navy), lin(0, WRAP, 1f))
+        galRow.addView(android.widget.Switch(a).apply { isChecked = Saver.gallery(a); contentDescription = "Save photos and videos to the gallery"
+            thumbTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.rust, Pal.white))
+            trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.rust and 0x66FFFFFF, Pal.track))
+            setOnCheckedChangeListener { _, on -> Saver.setGallery(a, on) } }, lin(WRAP, WRAP))
+        box.addView(galRow, lin(MATCH, WRAP))
         btn(a, box, "Support & feedback ♥", true, 16) { dlg.dismiss(); support(a) }
+        box.addView(Love.shareRow(a, { t, s, c -> a.label(t, s, c) }, Pal.navy, Pal.ink2, Pal.rust, Pal.track))
         val tools = LinearLayout(a)
         fun tile(word: String, icon: String, go: () -> Unit) {
             val t = LinearLayout(a).apply {
@@ -293,12 +313,8 @@ object Kit {
         box.addView(View(a).apply { setBackgroundColor(Pal.track) }, lin(MATCH, a.dpi(1)).apply { topMargin = a.dpi(18); bottomMargin = a.dpi(16) })
         box.addView(a.label("Support OWO", 18f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))
         body(a, box, Support.NOTE, 14f)
-        box.addView(LinearLayout(a).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; background = shape(Pal.palePeach, a.dp(20f)); setPadding(0, a.dpi(14), 0, a.dpi(14))
-            addView(a.label(Support.NETWORK, 12.5f, Pal.ink2, HEAD).apply { gravity = Gravity.CENTER }); addView(a.label(Support.NUMBER, 28f, Pal.rust, HEAD).apply { gravity = Gravity.CENTER })
-        }, lin(MATCH, WRAP).apply { topMargin = a.dpi(14) })
-        btn(a, box, "Send with MTN MoMo", true, 14) { Support.dial(a) }
-        btn(a, box, "Copy number", false, 10) { Support.copy(a) }
+        body(a, box, Support.SOON, 14f)
+        btn(a, box, "Tell a friend", true, 14) { dlg.dismiss(); share(a) }
         dlg.show()
     }
     fun tip(a: Activity) {

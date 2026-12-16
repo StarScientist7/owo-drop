@@ -89,7 +89,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
             return when {
                 method == "GET" && path == "/api/info" -> text(out, 200, "application/json", JSONObject().put("app", "owo-drop").put("v", 1).put("kind", "phone").put("name", NetUtil.deviceName(c)).put("mode", "inbox").toString())
                 method == "POST" && path == "/api/offer" -> offer(out, inp, hdr, from)
-                method == "GET" && path.startsWith("/api/offer/") -> { val o = Hub.offers[path.removePrefix("/api/offer/")]; text(out, if (o == null) 404 else 200, "application/json", JSONObject().put("state", o?.state ?: "gone").toString()) }
+                method == "GET" && path.startsWith("/api/offer/") -> { val o = Hub.offers[path.removePrefix("/api/offer/")]; o?.seen = System.currentTimeMillis(); text(out, if (o == null) 404 else 200, "application/json", JSONObject().put("state", o?.state ?: "gone").toString()) }
                 method == "PUT" && path.startsWith("/up/") -> upload(out, inp, path.removePrefix("/up/"), hdr)
                 else -> text(out, 404, "text/plain", "not here")
             }
@@ -108,6 +108,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
             method == "POST" && path == "/api/offer" -> offer(out, inp, hdr, who)
             method == "GET" && path.startsWith("/api/offer/") -> {
                 val o = Hub.offers[path.removePrefix("/api/offer/")] ?: return text(out, 404, "application/json", "{\"state\":\"gone\"}")
+                o.seen = System.currentTimeMillis()
                 text(out, 200, "application/json", JSONObject().put("state", o.state).toString())
             }
             method == "PUT" && path.startsWith("/up/") -> upload(out, inp, path.removePrefix("/up/"), hdr)
@@ -206,12 +207,13 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         val body = ByteArray(len); var got = 0
         while (got < len) { val r = inp.read(body, got, len - got); if (r < 0) break; got += r }
         val j = try { JSONObject(String(body, 0, got)) } catch (_: Exception) { return text(out, 400, "text/plain", "bad offer") }
-        val arr = j.optJSONArray("files") ?: return text(out, 400, "text/plain", "no files")
+        val arr = j.optJSONArray("files") ?: org.json.JSONArray()
         val files = (0 until minOf(arr.length(), 2000)).map { arr.getJSONObject(it).let { f -> Saver.clean(f.optString("name", "file")) to f.optLong("size", -1) } }
-        if (files.isEmpty()) return text(out, 400, "text/plain", "no files")
+        val note = j.optString("text").take(100_000).trim()              // a note (text or a link) instead of files
+        if (files.isEmpty() && note.isEmpty()) return text(out, 400, "text/plain", "no files")
         val from = j.optString("from").take(30).ifBlank { who }
-        val o = Hub.Offer(java.util.UUID.randomUUID().toString().take(12), from, files).apply { lan = inbox }
-        if (Hub.mode == "party" && !inbox) o.state = "yes"           // at a party, joining with the code is the invitation: pics go straight into the album
+        val o = Hub.Offer(java.util.UUID.randomUUID().toString().take(12), from, files, if (files.isEmpty()) note else "").apply { lan = inbox }
+        if (Hub.mode == "party" && !inbox && o.text.isEmpty()) o.state = "yes"           // at a party, joining with the code is the invitation: pics go straight into the album
         Hub.offers[o.id] = o; Hub.changed(); if (o.state == "wait") onOffer(o)
         text(out, 200, "application/json", JSONObject().put("id", o.id).toString())
     }

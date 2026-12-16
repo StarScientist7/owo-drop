@@ -19,9 +19,10 @@ object Hub {
         @Volatile var mime = ""
     }
     /** someone (a browser or another OWO DROP) asks to send files to this phone */
-    class Offer(val id: String, val from: String, val files: List<Pair<String, Long>>) {
+    class Offer(val id: String, val from: String, val files: List<Pair<String, Long>>, val text: String = "") {
         @Volatile var state = "wait"         // wait, yes, no
         @Volatile var lan = false             // from a computer on this Wi-Fi (DROP for PC)
+        @Volatile var seen = System.currentTimeMillis()   // the sender's last "did they say yes?" check (every sender asks each second)
         val total get() = files.sumOf { it.second.coerceAtLeast(0) }
     }
     /** the network this phone opened */

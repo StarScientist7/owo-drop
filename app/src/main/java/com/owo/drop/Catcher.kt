@@ -104,6 +104,26 @@ object Catcher {
         if (h.responseCode != 200) null else h.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }.also { h.disconnect() }
     } catch (_: Exception) { null }
 
+    /** offers a note to a phone (or a computer) and waits for its yes; nothing else moves. Returns a plain-words result. */
+    fun sendNote(c: Context, net: Network?, note: String, to: String, base: String = this.base, stop: () -> Boolean): String {
+        val body = JSONObject().put("from", NetUtil.deviceName(c)).put("files", JSONArray()).put("text", note).toString().toByteArray()
+        val h = NetUtil.open(net, "$base/api/offer").apply {
+            requestMethod = "POST"; doOutput = true; setRequestProperty("Content-Type", "application/json"); setRequestProperty("User-Agent", ua(c)); setFixedLengthStreamingMode(body.size)
+        }
+        h.outputStream.use { it.write(body) }
+        val id = h.inputStream.use { JSONObject(it.readBytes().decodeToString()).getString("id") }; h.disconnect()
+        Hub.status = "Waiting for $to to tap yes…"; Hub.changed()
+        val t0 = System.currentTimeMillis()
+        while (true) {
+            if (stop()) return "Stopped."
+            Thread.sleep(1000)
+            val s = NetUtil.open(net, "$base/api/offer/$id").let { q -> q.inputStream.use { JSONObject(it.readBytes().decodeToString()) }.also { q.disconnect() } }.optString("state")
+            if (s == "yes") return "Note delivered to $to."
+            if (s == "no") return "$to said no thanks."
+            if (s != "wait" || System.currentTimeMillis() - t0 > 180_000) return "$to didn't answer."
+        }
+    }
+
     /** offers files to a phone in "Let someone send to me"; waits for its yes, then sends. Returns a plain-words result. */
     fun send(c: Context, net: Network?, items: List<Hub.Item>, to: String, base: String = this.base, trustPc: String = "", stop: () -> Boolean): String {
         val offer = JSONObject().put("from", NetUtil.deviceName(c)).put("files", JSONArray().apply { items.forEach { put(JSONObject().put("name", it.name).put("size", it.size)) } })

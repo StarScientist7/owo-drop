@@ -2,7 +2,6 @@ package com.owo.drop
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -148,12 +147,13 @@ class MainActivity : Activity() {
             12 -> picked(data.clipData?.let { cd -> (0 until cd.itemCount).map { cd.getItemAt(it).uri } } ?: listOfNotNull(data.data), "party")
             10, 11 -> picked(data.clipData?.let { cd -> (0 until cd.itemCount).map { cd.getItemAt(it).uri } } ?: listOfNotNull(data.data), afterPick)
             30 -> data.getStringExtra("SCAN_RESULT")?.let { scanned(it) }
+            40 -> data.data?.let { u -> try { Saver.setTree(this, u); say("Caught files now land in ${Saver.where(this)}.") } catch (_: Exception) { say("That folder won't let OWO DROP save there. Try another.") }; about() }
         }
     }
 
     private fun picked(uris: List<Uri>, forWhat: String) {
         if (uris.isEmpty()) return
-        if (forWhat == "send") { show("sending"); DropService.running?.sendNow(uris); return }
+        if (forWhat == "send") { sendStarted = true; show("sending"); DropService.running?.sendNow(uris); return }
         if (forWhat.startsWith("pc:")) { val p = Lan.pcs[forWhat.removePrefix("pc:")] ?: return say("That computer went quiet. Is DROP still open on it?")
             Hub.xfers.clear(); landedShown = false; show("sending"); Lan.send(this, p, uris); return }
         if (forWhat == "party") { DropService.running?.partyAdd(uris); return }
@@ -180,30 +180,30 @@ class MainActivity : Activity() {
 
     private fun startParty() {
         val first = NetUtil.deviceName(this).substringBefore(' ').substringBefore('\'').take(14)
-        val box = android.widget.EditText(this).apply { setText("$first's party"); setSelectAllOnFocus(true); setSingleLine(); setPadding(dpi(20), dpi(14), dpi(20), dpi(14)) }
-        AlertDialog.Builder(this).setTitle("Name your party").setMessage("Friends see this name. Their pics land in Pictures › OWO DROP › (this name).")
-            .setView(box).setPositiveButton("Start the party") { _, _ ->
+        val box = field("Party name", "$first's party").apply { setSelectAllOnFocus(true) }
+        ask("Name your party", "Friends see this name. Their pics land in Pictures › OWO DROP › (this name).",
+            Choice("Start the party", true) {
                 Hub.partyName = Saver.clean(box.text.toString().trim().ifBlank { "Party" }).take(40)
                 needPerms { if (wifiOn()) { DropService.host(this, "party"); step2 = false; show("party") } }
-            }.setNegativeButton("Not now", null).show()
+            }, Choice("Not now"), extra = box, typing = true)
     }
 
     private fun pick(forWhat: String) {
         afterPick = forWhat
-        val v = col(18, 6, 18, 6)
-        val d = AlertDialog.Builder(this).setView(v).create()
-        fun opt(title: String, sub: String, go: () -> Unit) = v.addView(Button(this).apply {
-            text = "$title\n$sub"; isAllCaps = false; textSize = 15f; setTextColor(Pal.navy); gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            background = round(Pal.paleBlue, 18f); setPadding(dpi(16), dpi(12), dpi(16), dpi(12)); stateListAnimator = null
+        val (d, v) = openSheet()
+        fun opt(title: String, sub: String, icon: String, go: () -> Unit) = v.addView(row().apply {
+            gravity = Gravity.CENTER_VERTICAL; background = round(Pal.paleBlue, 20f); setPadding(dpi(14), dpi(14), dpi(16), dpi(14)); isClickable = true
+            addView(FrameLayout(context).apply { background = round(Pal.rust, 99f); addView(Icon(context, icon, Pal.WHITE, 22), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) }, lp(dpi(44), dpi(44)))
+            addView(col(14, 0, 0, 0).apply { addView(text(title, 16f, Pal.navy, HEAD)); addView(text(sub, 13f, Pal.ink2)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Icon(context, "next", Pal.navy, 18))
             setOnClickListener { d.dismiss(); go() }
-        }, lp(-1, -2).apply { topMargin = dpi(10) })
-        v.addView(text("What are you dropping?", 20f, Pal.navy, HEAD).apply { setPadding(dpi(4), dpi(10), 0, 0) })
-        opt("Photos & videos", "From your gallery") {
+        }, lp(-1, -2).apply { topMargin = dpi(12) })
+        v.addView(text("What are you dropping?", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lp(-1, -2))
+        opt("Photos & videos", "From your gallery", "camera") {
             val i = Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
             try { startActivityForResult(i, 10) } catch (_: Exception) { files() }
         }
-        opt("Files", "Documents, music, APKs, anything") { files() }
-        v.addView(View(this), lp(1, dpi(12)))
+        opt("Files", "Documents, music, APKs, anything", "save") { files() }
         d.show()
     }
     private fun files() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 11)
@@ -231,8 +231,8 @@ class MainActivity : Activity() {
     }
     private fun wifiOn(): Boolean {
         if (getSystemService(WifiManager::class.java).isWifiEnabled) return true
-        AlertDialog.Builder(this).setTitle("Switch Wi-Fi on").setMessage("OWO DROP makes its own network, so Wi-Fi just needs to be on. You don't have to connect to anything.")
-            .setPositiveButton("Open Wi-Fi") { _, _ -> startActivity(Intent(Settings.Panel.ACTION_WIFI)) }.setNegativeButton("Not now", null).show()
+        ask("Switch Wi-Fi on", "OWO DROP makes its own network, so Wi-Fi just needs to be on. You don't have to connect to anything.",
+            Choice("Open Wi-Fi", true) { startActivity(Intent(Settings.Panel.ACTION_WIFI)) }, Choice("Not now"))
         return false
     }
 
@@ -337,13 +337,13 @@ class MainActivity : Activity() {
         page.addView(text("Nothing lands without your yes.", 14f, Pal.ink2).apply { gravity = Gravity.CENTER })
     }
 
-    private var errBox: AlertDialog? = null   // the last error, closed when a new join starts so it never sits on a good one
+    private var errBox: android.app.Dialog? = null   // the last error, closed when a new join starts so it never sits on a good one
 
     /** redraws the moving parts of the current screen */
     private fun refresh() {
         if (Hub.error.isNotEmpty()) {
             val e = Hub.error; Hub.error = ""
-            errBox?.dismiss(); errBox = AlertDialog.Builder(this).setMessage(e).setPositiveButton("OK", null).show()
+            errBox?.dismiss(); errBox = ask(null, e, Choice("OK", true))
             if (screen != "home" && Hub.mode == "") show("home")
             return
         }
@@ -354,7 +354,7 @@ class MainActivity : Activity() {
         if (screen == "joining" && Hub.status == "joined") {
             val info = DropService.joinedInfo
             if (info?.optString("mode") == "party") { Hub.status = ""; show("partyguest"); return }
-            if (info?.optString("mode") == "catch" || info?.optJSONArray("files")?.length() == 0) { show("sending"); pick("send"); return }
+            if (info?.optString("mode") == "catch" || info?.optJSONArray("files")?.length() == 0) { sendStarted = false; noteMode = false; show("sending"); return }
             show("sheet"); return
         }
         if (screen == "joining" && (Hub.status == "landed" || Hub.status == "partial")) { show("catching"); return }
@@ -566,7 +566,7 @@ class MainActivity : Activity() {
         val st = Hub.status
         val finished = st == "landed" || st == "partial" || st.startsWith("sent:")
         // a victory roll only when something really landed; "said no thanks" or "didn't answer" gets a shrug instead
-        val landed = st == "landed" || st == "partial" || st.startsWith("sent:Landed!") || Regex("^sent:[1-9]\\d* of ").containsMatchIn(st)
+        val landed = st == "landed" || st == "partial" || st.startsWith("sent:Landed!") || st.startsWith("sent:Note delivered") || Regex("^sent:[1-9]\\d* of ").containsMatchIn(st)
         if (finished && !landedShown) { landedShown = true
             if (landed) { owo?.victory(); if (Hub.xfers.any { it.state == "ok" }) { TipJar.happy(this); Love.saved(this) } }
             else owo?.say(if (st.contains("no thanks")) "Fair enough. Next time!" else "Hmm, no landing this time.") }
@@ -578,6 +578,18 @@ class MainActivity : Activity() {
             else -> st.ifBlank { "Pick what to drop to ${Hub.peerName}" }
         }
         d.addView(text(title, 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dpi(12)) })
+        if (!incoming && !finished && !sendStarted && Hub.mode == "join" && st.isEmpty()) {   // a phone that lets others send: files or a note
+            d.addView(pill("Pick files", Pal.white, Pal.navy) { pick("send") }, lp(-1, dpi(54)).apply { topMargin = dpi(8) })
+            d.addView(pill("✎ Send a note", Pal.navy, Pal.white) { compose(Hub.peerName) { t -> sendStarted = true; noteMode = true; DropService.running?.sendNote(t); refresh() } }, lp(-1, dpi(54)).apply { topMargin = dpi(12) })
+            d.addView(text("A link, a number, a shopping list… it pops up on their screen, ready to copy.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+            d.addView(pill("Cancel", Pal.navy, Pal.paleBlue) { DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(50)).apply { topMargin = dpi(20) })
+            return
+        }
+        if (noteMode) {
+            if (finished) d.addView(pill("Done", Pal.white, Pal.navy) { noteMode = false; Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+            else d.addView(pill("Stop", Pal.white, Pal.rust) { noteMode = false; DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+            return
+        }
         if (!finished || landed) d.addView(speedCard(null))   // nothing flew: no speed to show
         val list = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(6)) }
         Hub.xfers.filter { it.incoming == incoming }.take(60).forEach { list.addView(xRow(it)) }
@@ -611,10 +623,8 @@ class MainActivity : Activity() {
             DropService.stop(this); Hub.reset(); Thumbs.clear(); show("home")
             if (party) say(if (saved > 0) "Party saved! $saved pics from friends are in Pictures › OWO DROP › $name" else "Party over. Thanks for flying OWO DROP.")
         }
-        if (party && !moving) AlertDialog.Builder(this).setMessage("End the party? Friends can't add or get pics after this. Everything they sent stays on your phone.")
-            .setPositiveButton("End party") { _, _ -> go() }.setNegativeButton("Keep partying", null).show()
-        else if (!moving) go() else AlertDialog.Builder(this).setMessage("Files are still flying. Stop anyway?")
-            .setPositiveButton("Stop") { _, _ -> go() }.setNegativeButton("Keep going", null).show()
+        if (party && !moving) ask("End the party?", "Friends can't add or get pics after this. Everything they sent stays on your phone.", Choice("Keep partying", true), Choice("End party") { go() })
+        else if (!moving) go() else ask("Files are still flying", "Stop anyway?", Choice("Keep going", true), Choice("Stop") { go() })
     }
 
     @Deprecated("back") override fun onBackPressed() {
@@ -622,7 +632,7 @@ class MainActivity : Activity() {
         when (screen) {
             "home" -> @Suppress("DEPRECATION") super.onBackPressed()
             "drop", "catchhost", "party" -> stopHost()
-            "partyguest" -> AlertDialog.Builder(this).setMessage("Leave the party? You keep everything you already got.").setPositiveButton("Leave") { _, _ -> DropService.stop(this); Hub.reset(); show("home") }.setNegativeButton("Stay", null).show()
+            "partyguest" -> ask("Leave the party?", "You keep everything you already got.", Choice("Stay", true), Choice("Leave") { DropService.stop(this); Hub.reset(); show("home") })
             "catch" -> show("home")
             else -> if (Hub.xfers.any { it.state == "go" }) moveTaskToBack(true) else { DropService.stop(this); Hub.reset(); show("home") }
         }
@@ -641,6 +651,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(8), 0, dpi(8)); isClickable = true; contentDescription = "Send files to ${p.name}"
             addView(text("💻", 22f, Pal.navy), lp(dpi(40), -2))
             addView(col(0, 0, 0, 0).apply { addView(text(p.name, 16f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }); addView(text("Tap to send files", 12f, Pal.ink2)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(FrameLayout(context).apply { addView(Icon(context, "pen", Pal.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)); contentDescription = "Send a note to ${p.name}"
+                background = round(Pal.rust, 99f); isClickable = true; setOnClickListener { compose(p.name) { t -> val q = Lan.pcs[p.ip] ?: return@compose say("That computer went quiet. Is DROP still open on it?")
+                    Hub.xfers.clear(); landedShown = false; noteMode = true; show("sending"); Lan.sendNote(this@MainActivity, q, t) } } }, LinearLayout.LayoutParams(dpi(40), dpi(40)).apply { marginEnd = dpi(10) })
             addView(Icon(context, "next", Pal.navy, 18))
             setOnClickListener { pick("pc:" + p.ip) } }) }
         slot.addView(card, lp(-1, -2).apply { topMargin = dpi(12) })
@@ -651,15 +664,77 @@ class MainActivity : Activity() {
         val o = Hub.offers.values.firstOrNull { it.state == "wait" && it.id !in shownOffers } ?: return
         shownOffers += o.id
         if (BuildConfig.DEBUG && intent.getBooleanExtra("autoaccept", false)) { o.state = "yes"; Hub.changed(); return }   // test hook
+        if (o.text.isNotEmpty()) {
+            watchGone(o, ask("${o.from.replaceFirstChar { it.uppercase() }} wants to send you a note", "Nothing shows without your yes.",
+                Choice("Read it", true) { o.state = "yes"; Hub.changed(); showNote(o.from, o.text) },
+                Choice("No thanks") { o.state = "no"; Hub.changed() }, cancelable = false))
+            return
+        }
         val names = o.files.take(4).joinToString("\n") { "• " + it.first } + if (o.files.size > 4) "\n…and ${o.files.size - 4} more" else ""
-        AlertDialog.Builder(this)
-            .setTitle("${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}")
-            .setMessage("${mb(o.total)} · no data\n\n$names")
-            .setPositiveButton("Catch them") { _, _ ->
+        watchGone(o, ask("${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}", "${mb(o.total)} · no data\n\n$names",
+            Choice("Catch them", true) {
                 if (o.lan && Hub.mode == "") { Hub.xfers.clear(); Hub.peerName = o.from; Hub.status = ""; landedShown = false; show("catching") }   // from a computer: watch it land
-                o.state = "yes"; Hub.changed() }
-            .setNegativeButton("No thanks") { _, _ -> o.state = "no"; Hub.changed() }
-            .setCancelable(false).show()
+                o.state = "yes"; Hub.changed() },
+            Choice("No thanks") { o.state = "no"; Hub.changed() }, cancelable = false))
+    }
+
+    /** the sender stopped asking (closed the app, walked off, gave up): close the question instead of leaving a dead yes on screen */
+    private fun watchGone(o: Hub.Offer, d: android.app.Dialog) {
+        val h = android.os.Handler(mainLooper)
+        h.postDelayed(object : Runnable { override fun run() {
+            if (!d.isShowing || o.state != "wait") return
+            if (System.currentTimeMillis() - o.seen > 15_000) {
+                o.state = "gone"; Hub.changed(); d.dismiss()
+                getSystemService(android.app.NotificationManager::class.java).cancel(3)
+                say("${o.from.replaceFirstChar { it.uppercase() }} stopped waiting, so that question closed.")
+                return
+            }
+            h.postDelayed(this, 2000)
+        } }, 2000)
+    }
+
+    // ------------------------------------------------------------------ themed sheets (no grey system boxes)
+    private class Choice(val label: String, val main: Boolean = false, val go: () -> Unit = {})
+    private fun ask(title: String?, msg: String?, vararg cs: Choice, cancelable: Boolean = true, extra: View? = null, typing: Boolean = false): android.app.Dialog {
+        val (dlg, box) = openSheet()
+        title?.let { box.addView(label(it, 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lp(-1, -2)) }
+        msg?.let { box.addView(label(it, 15f, Pal.ink2).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.3f) }, lp(-1, -2).apply { topMargin = dpi(8) }) }
+        extra?.let { box.addView(it, lp(-1, -2).apply { topMargin = dpi(14) }) }
+        cs.forEach { c -> box.addView(sheetBtn(c.label, c.main) { dlg.dismiss(); c.go() }, lp(-1, -2).apply { topMargin = dpi(12) }) }
+        dlg.setCancelable(cancelable)
+        if (typing) dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dlg.show(); return dlg
+    }
+    /** a typing box in the sheet's colours */
+    private fun field(hintText: String, start: String = "", lines: Int = 1) = android.widget.EditText(this).apply {
+        hint = hintText; setText(start); textSize = 16f; setTextColor(Pal.navy); setHintTextColor(Pal.ink2); typeface = MED
+        background = round(Pal.paleBlue, 16f); setPadding(dpi(16), dpi(14), dpi(16), dpi(14))
+        if (lines > 1) { minLines = lines; maxLines = 8; gravity = Gravity.TOP or Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        else setSingleLine()
+    }
+
+    // ------------------------------------------------------------------ notes
+    private var noteMode = false        // the send screen is carrying a note, not files
+    private var sendStarted = false     // files or a note already on their way to a phone that lets others send
+
+    /** write a note (or paste a link) for [to] */
+    private fun compose(to: String, go: (String) -> Unit) {
+        val box = field("A link, a number, a shopping list…", lines = 3)
+        ask("Note for $to", null, Choice("Send", true) { box.text.toString().trim().let { if (it.isNotEmpty()) go(it) else say("Write something first.") } },
+            Choice("Cancel"), extra = box, typing = true)
+        box.requestFocus()
+    }
+
+    /** a note that landed: read it, copy it, open its link */
+    private fun showNote(from: String, note: String) {
+        val link = Regex("https?://\\S+").find(note)?.value
+        val body = label(note, 16f, Pal.navy).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.25f); background = round(Pal.paleBlue, 16f); setPadding(dpi(16), dpi(14), dpi(16), dpi(14)) }
+        val cs = listOfNotNull(
+            Choice("Copy", true) { getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("note", note)); say("Copied.") },
+            link?.let { Choice("Open link") { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } catch (_: Exception) { say("No app here opens that link.") } } },
+            Choice("Close"))
+        ask("✉ Note from ${from.replaceFirstChar { it.uppercase() }}", null, *cs.toTypedArray(), extra = ScrollView(this).apply { addView(body) })
     }
 
     // ------------------------------------------------------------------ little builders

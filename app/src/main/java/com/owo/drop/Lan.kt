@@ -63,7 +63,7 @@ object Lan {
         pcs.clear(); Hub.changed()
     }
 
-    private fun me(c: Context) = JSONObject().put("owo", "drop").put("v", 1).put("kind", "phone").put("id", Trust.myId(c)).put("name", NetUtil.deviceName(c)).put("port", PORT).toString().toByteArray()
+    private fun me(c: Context) = JSONObject().put("owo", "drop").put("v", 1).put("kind", "phone").put("id", Trust.myId(c)).put("name", NetUtil.deviceName(c)).put("port", PORT).put("caps", org.json.JSONArray().put("text")).toString().toByteArray()
 
     private fun hello(c: Context, s: DatagramSocket, to: InetAddress?) {
         val b = me(c)
@@ -90,6 +90,15 @@ object Lan {
         Stats.moved(c, x.done)
         Stats.addLanded(c, x.name, x.peer, x.done, 0)
         if (Hub.xfers.none { it.incoming && it.state == "go" }) { Hub.status = if (Hub.xfers.any { it.incoming && it.state == "fail" }) "partial" else "landed"; Hub.changed() }
+    }
+
+    /** this phone sends a note to a computer */
+    fun sendNote(c: Context, to: Peer, note: String) {
+        Hub.peerName = to.name; Hub.status = ""; Hub.changed()
+        thread {
+            val msg = try { Catcher.sendNote(c, null, note, to.name, base = "http://${to.ip}:${to.port}") { false } } catch (_: Exception) { "That didn't go through. Is DROP still open on ${to.name}?" }
+            Hub.status = "sent:$msg"; Hub.changed()
+        }
     }
 
     /** this phone sends files to a computer (it asks its person first) */
