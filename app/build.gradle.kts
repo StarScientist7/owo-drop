@@ -19,8 +19,8 @@ android {
         applicationId = "com.owo.drop"
         minSdk = 29          // Wi-Fi Direct groups with our own name/password need Android 10
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.3.1"
+        versionCode = 10
+        versionName = "1.3.2"
     }
     signingConfigs {
         if (keyProps.containsKey("storeFile")) create("release") {
