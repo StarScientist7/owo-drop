@@ -7,9 +7,13 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "1.3.2"
+    const val FOR = "1.4.0"
     val ITEMS: List<Pair<String, String>> = listOf(
-        "Share DROP with DROP" to "Sending OWO DROP to a friend? Let them scan your Drop and tap Get app. Zero data, zero fuss.")
+        "Apps, Music, Folders and more" to "One picker with tabs. Share apps too: they install on the other phone.",
+        "New phone? Move in" to "Move apps, music, photos and files to your new phone. No data, no cable.",
+        "Phones nearby, no code" to "Phones with DROP open just show up. Tap one to send.",
+        "Caught shelf" to "Everything you received, sorted by who sent it. Search it, open it, pass it on.",
+        "Simpler screens" to "One code to scan. Everything else hides behind one button. Fewer taps, more drops.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")

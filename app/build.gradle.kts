@@ -12,15 +12,15 @@ val keyProps = Properties().apply {
 }
 android {
     namespace = "com.owo.drop"
-    compileSdk = 34
+    compileSdk = 36
     defaultConfig {
         // Play build: ./gradlew bundleRelease -Pplay=true (no self-updater, no install permission)
         buildConfigField("boolean", "PLAY", (project.findProperty("play") == "true").toString())
         applicationId = "com.owo.drop"
         minSdk = 29          // Wi-Fi Direct groups with our own name/password need Android 10
-        targetSdk = 34
-        versionCode = 10
-        versionName = "1.3.2"
+        targetSdk = 36
+        versionCode = 11
+        versionName = "1.4.0"
     }
     signingConfigs {
         if (keyProps.containsKey("storeFile")) create("release") {

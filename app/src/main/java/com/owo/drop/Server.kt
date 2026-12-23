@@ -42,7 +42,9 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
     }
     fun stop() { try { sock?.close() } catch (_: Exception) {}; sock = null }
 
-    fun describe(uris: List<android.net.Uri>): List<Hub.Item> = uris.map { u ->
+    fun describe(uris: List<android.net.Uri>): List<Hub.Item> = describe0(uris).map { i -> Hub.paths[i.uri]?.let { Hub.Item(i.uri, it, i.size, i.mime) } ?: i }
+    private fun describe0(uris: List<android.net.Uri>): List<Hub.Item> = uris.map { u ->
+        Hub.named[u]?.let { (n, m) -> return@map Hub.Item(u, n, u.path?.let { java.io.File(it).length() } ?: -1L, m) }   // a shared app's part
         var name = "file"; var size = -1L
         if (u.scheme == "file") u.path?.let { java.io.File(it) }?.let { name = it.name; size = it.length() }
         else try {
@@ -105,6 +107,8 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
             method == "GET" && path == "/album.zip" -> zip(out, who, Hub.album.mapNotNull { p -> p.uri?.let { Hub.Item(it, p.name, p.size, p.mime) } }, "${Hub.partyName.ifBlank { "Party" }}.zip")
             method == "GET" && path == "/all.zip" -> zip(out, who, Hub.items, "OWO DROP.zip")
             method == "GET" && path == "/owo-drop.apk" -> apk(out)
+            method == "GET" && path == "/owo-drop-pc.deb" -> pc(out, "deb")
+            method == "GET" && path == "/owo-drop-pc-setup.exe" -> pc(out, "exe")
             method == "POST" && path == "/api/offer" -> offer(out, inp, hdr, who)
             method == "GET" && path.startsWith("/api/offer/") -> {
                 val o = Hub.offers[path.removePrefix("/api/offer/")] ?: return text(out, 404, "application/json", "{\"state\":\"gone\"}")
@@ -131,6 +135,8 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         .put("app", "owo-drop").put("v", 1)
         .put("name", NetUtil.deviceName(c))
         .put("mode", Hub.mode)
+        .put("move", Mover.moving)                          // "New phone? Move in": the catcher says welcome
+        .put("pc", JSONArray(PcKit.kinds(c)))                // what OWO DROP for PC copies this phone can hand out
         .put("files", JSONArray().apply { Hub.items.forEach { put(JSONObject().put("name", it.name).put("size", it.size).put("mime", it.mime)) } })
         .apply { if (Hub.mode == "party") {
             put("party", Hub.partyName); put("friends", Hub.friendsIn())
@@ -202,6 +208,14 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         f.inputStream().use { pump(it, out, null) }; out.flush()
     }
 
+    /** OWO DROP for PC, straight from this phone (no internet needed) */
+    private fun pc(out: OutputStream, kind: String) {
+        val (i, len, name) = PcKit.open(c, kind) ?: return text(out, 404, "text/plain", "not on this phone")
+        val type = if (kind == "exe") "application/vnd.microsoft.portable-executable" else "application/vnd.debian.binary-package"
+        out.write("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: $len\r\nContent-Disposition: attachment; filename=\"$name\"\r\nConnection: close\r\n\r\n".toByteArray())
+        i.use { pump(it, out, null) }; out.flush()
+    }
+
     private fun offer(out: OutputStream, inp: InputStream, hdr: Map<String, String>, who: String) {
         val len = hdr["content-length"]?.toIntOrNull()?.takeIf { it in 1..200_000 } ?: return text(out, 411, "text/plain", "length needed")
         val body = ByteArray(len); var got = 0
@@ -226,10 +240,10 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         if (hdr["expect"]?.equals("100-continue", true) == true) { out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); out.flush() }
         val x = Hub.Xfer(name, if (size >= 0) size else len, o.from, true).also { Hub.xfers += it; Hub.changed() }
         val party = Hub.mode == "party" && !inbox
-        val (u, os, mime) = try { Saver.open(c, name, null, if (party) "OWO DROP/" + Saver.clean(Hub.partyName.ifBlank { "Party" }) else "OWO DROP") } catch (e: Exception) { x.state = "fail"; Hub.changed(); return text(out, 507, "text/plain", "storage said no") }
+        val (u, os, mime) = try { Saver.split(name, if (party) "OWO DROP/" + Saver.clean(Hub.partyName.ifBlank { "Party" }) else "OWO DROP").let { (dir, base) -> Saver.open(c, base, null, dir) } } catch (e: Exception) { x.state = "fail"; Hub.changed(); return text(out, 507, "text/plain", "storage said no") }
         x.mime = mime
         val n = try { os.use { pump(inp, it, x, len) } } catch (_: Exception) { -1L }
-        if (n == len) { Saver.finish(c, u); x.uri = u; x.state = "ok"; if (party) Hub.addPic(name, n, mime, o.from, u) else onLanded(x); text(out, 200, "text/plain", "ok") }
+        if (n == len) { Saver.finish(c, u); x.uri = u; x.mime = mime; x.state = "ok"; Shelf.add(c, x); if (party) Hub.addPic(name, n, mime, o.from, u) else onLanded(x); text(out, 200, "text/plain", "ok") }
         else { Saver.drop(c, u); x.state = "fail"; try { text(out, 500, "text/plain", "short") } catch (_: Exception) {} }
         Hub.changed()
     }

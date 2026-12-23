@@ -42,6 +42,10 @@ object Hub {
     fun friendsIn() = peers.values.count { System.currentTimeMillis() - it.second < 20_000 }
 
     private val ids = AtomicInteger()
+    /** files with a name of their own (shared apps: "WhatsApp.apk", "WhatsApp+config.arm64_v8a.apk"): uri -> (name, mime) */
+    val named = java.util.concurrent.ConcurrentHashMap<Uri, Pair<String, String>>()
+    /** files picked as part of a folder: uri -> "Folder/sub/file.ext" (FOLDERS, DROP feature #5) */
+    val paths = java.util.concurrent.ConcurrentHashMap<Uri, String>()
     @Volatile var mode = ""                  // "" idle, "drop" (sharing files), "catch" (letting others send to me), "join" (catching from someone)
     @Volatile var items: List<Item> = emptyList()
     @Volatile var net: Net? = null

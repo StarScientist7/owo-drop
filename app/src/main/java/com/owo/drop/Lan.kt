@@ -76,11 +76,12 @@ object Lan {
         val ip = p.address?.hostAddress ?: return
         if (ip == myIp) return
         val j = try { JSONObject(String(p.data, 0, p.length)) } catch (_: Exception) { return }
-        if (j.optString("owo") != "drop" || j.optString("kind") != "pc") return
-        val name = j.optString("name").take(40).ifBlank { "A computer" }
+        val kind = j.optString("kind")
+        if (j.optString("owo") != "drop" || (kind != "pc" && kind != "phone")) return          // phones too (STAR, 2026-12-23)
+        val name = j.optString("name").take(40).ifBlank { if (kind == "phone") "A phone" else "A computer" }
         val id = j.optString("id").take(64)
         val old = pcs[ip]
-        if (old == null || old.name != name || old.id != id) { pcs[ip] = Peer(name, ip, j.optInt("port", PORT), "pc", id); hello(c, s, p.address); Hub.changed() } else old.seen = System.currentTimeMillis()
+        if (old == null || old.name != name || old.id != id) { pcs[ip] = Peer(name, ip, j.optInt("port", PORT), kind, id); hello(c, s, p.address); Hub.changed() } else old.seen = System.currentTimeMillis()
     }
 
     private fun expire() { val n = pcs.size; pcs.values.removeIf { System.currentTimeMillis() - it.seen > 12_000 }; if (pcs.size != n) Hub.changed() }
@@ -106,7 +107,7 @@ object Lan {
         Hub.peerName = to.name; Hub.status = ""; Hub.changed()
         thread {
             val items = Server(c, {}, {}).describe(uris)
-            val msg = try { Catcher.send(c, null, items, to.name, base = "http://${to.ip}:${to.port}", trustPc = to.id) { false } } catch (_: Exception) { "That didn't go through. Is DROP still open on ${to.name}?" }
+            val msg = try { Catcher.send(c, null, items, to.name, base = "http://${to.ip}:${to.port}", trustPc = if (to.kind == "pc") to.id else "") { false } } catch (_: Exception) { "That didn't go through. Is DROP still open on ${to.name}?" }
             Stats.moved(c, Hub.xfers.filter { !it.incoming && it.state == "ok" }.sumOf { it.done })
             Hub.status = "sent:$msg"; Hub.changed()
         }

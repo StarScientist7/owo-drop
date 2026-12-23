@@ -15,6 +15,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- in-app updater: checks GitHub Releases and installs the new APK -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- the picker's Music tab (audio only; photos/videos go through Android's photo picker) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- the picker's Apps tab: apps on the home screen only (no QUERY_ALL_PACKAGES) -->
+    <queries><intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent></queries>
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.wifi.direct" android:required="true" />
 
@@ -50,6 +55,7 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/w_saved_widget" />
         </receiver>
+        <receiver android:name=".AppInstallReceiver" android:exported="false" />
         <service android:name=".LoveJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <provider android:name=".ApkProvider" android:authorities="${applicationId}.apkshare" android:exported="false" android:grantUriPermissions="true" />
     </application>

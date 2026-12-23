@@ -30,7 +30,7 @@ object Catcher {
     private fun one(c: Context, net: Network?, i: Int, x: Hub.Xfer, stop: () -> Boolean) = download(c, net, "$base/f/$i", x, "OWO DROP", stop)
 
     private fun download(c: Context, net: Network?, url: String, x: Hub.Xfer, folder: String, stop: () -> Boolean): Boolean {
-        val (u, os, mime) = try { Saver.open(c, x.name, x.mime, folder) } catch (_: Exception) { x.state = "fail"; Hub.changed(); return false }
+        val (u, os, mime) = try { Saver.split(x.name, folder).let { (dir, base) -> Saver.open(c, base, x.mime, dir) } } catch (_: Exception) { x.state = "fail"; Hub.changed(); return false }
         x.mime = mime
         var tries = 0
         os.use { o ->
@@ -53,7 +53,7 @@ object Catcher {
             }
         }
         val good = !stop() && (x.size < 0 || x.done == x.size)
-        if (good) { Saver.finish(c, u); x.uri = u; x.state = "ok" } else { Saver.drop(c, u); x.state = "fail" }
+        if (good) { Saver.finish(c, u); x.uri = u; x.mime = mime; x.state = "ok"; Shelf.add(c, x) } else { Saver.drop(c, u); x.state = "fail" }
         Hub.changed()
         return good
     }

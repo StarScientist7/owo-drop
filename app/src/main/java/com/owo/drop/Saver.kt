@@ -20,6 +20,12 @@ object Saver {
         val ext = name.substringAfterLast('.', "").lowercase()
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
+    /** "Notes/Term 1/a.pdf" -> ("OWO DROP/Notes/Term 1", "a.pdf"); each part cleaned, no "..", at most 6 folders deep */
+    fun split(name: String, base: String): Pair<String, String> {
+        val parts = name.split('/', '\\').map { it.trim() }.filter { it.isNotEmpty() && it != "." && it != ".." }
+        if (parts.size < 2) return base to name
+        return (listOf(base) + parts.dropLast(1).take(6).map { clean(it).take(80) }).joinToString("/") to parts.last()
+    }
     fun clean(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim().ifBlank { "file" }.take(150)
 
     // ---- the folder the user picked (null = automatic)

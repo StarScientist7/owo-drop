@@ -52,6 +52,8 @@ fun Activity.openSheet(): Pair<Dialog, LinearLayout> {
     dlg.setContentView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(box) })
     dlg.window!!.apply {
         setBackgroundDrawable(ColorDrawable(0)); setLayout(MATCH, WRAP); setGravity(Gravity.BOTTOM)
+        if (android.os.Build.VERSION.SDK_INT >= 35) { val t0 = box; val pb0 = t0.paddingBottom   // Android 15+ (edge to edge): keep the sheet clear of the nav bar and keyboard
+            decorView.setOnApplyWindowInsetsListener { v, ins -> t0.setPadding(t0.paddingLeft, t0.paddingTop, t0.paddingRight, pb0 + ins.getInsets(android.view.WindowInsets.Type.navigationBars() or android.view.WindowInsets.Type.ime()).bottom); v.onApplyWindowInsets(ins) } }
         setWindowAnimations(android.R.style.Animation_InputMethod); setDimAmount(0.5f)
     }
     return dlg to box
@@ -112,7 +114,7 @@ object Kit {
         head(a, box, "OWO DROP")
         box.addView(a.label("Version ${Updater.current(a)}", 13f, Pal.rust, HEAD), lin(WRAP, WRAP).apply { topMargin = a.dpi(2) })
         body(a, box, "Send photos, videos and whole folders phone to phone, or to any iPhone or laptop with a browser. Its own Wi-Fi network does the flying: no internet, no data, no cloud.", 14.5f, Pal.navy, 12)
-        for ((k, v) in listOf("Part of" to "The OWO apps, free and with no ads", "Source" to "github.com/StarScientist7/$REPO")) {
+        for ((k, v) in listOf("Part of" to "The OWO apps, free and with no ads")) {   // Source row removed (STAR, 2026-12-23)
             box.addView(View(a).apply { setBackgroundColor(Pal.track) }, lin(MATCH, a.dpi(1)).apply { topMargin = a.dpi(if (k == "Part of") 16 else 0) })
             val r = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(11), 0, a.dpi(11)) }
             r.addView(a.label(k, 13f, Pal.ink2, HEAD), lin(a.dpi(78), WRAP))
