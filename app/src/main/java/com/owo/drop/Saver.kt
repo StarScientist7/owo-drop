@@ -41,6 +41,9 @@ object Saver {
         cr.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         prefs(c).edit().putString("tree", u.toString()).apply()
     }
+    /** bytes free where caught files land (an SD card folder isn't measured: it answers for itself) */
+    fun room(c: Context): Long = try { if (tree(c) != null && !gallery(c)) Long.MAX_VALUE else android.os.StatFs(Environment.getExternalStorageDirectory().path).availableBytes } catch (_: Exception) { Long.MAX_VALUE }
+    fun fits(c: Context, bytes: Long) = bytes <= 0 || room(c) > bytes + 20L * 1024 * 1024      // 20 MB kept back: a phone with nothing left misbehaves
     fun gallery(c: Context) = prefs(c).getBoolean("gallery", true)
     fun setGallery(c: Context, on: Boolean) = prefs(c).edit().putBoolean("gallery", on).apply()
     /** "Download › OWO DROP", "Documents/Shared", "SD card"… for the screen */

@@ -29,15 +29,17 @@ object AppKit {
     fun list(c: Context): List<App> {
         val pm = c.packageManager
         val ris = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-        return ris.mapNotNull { ri ->
-            val ai = ri.activityInfo?.applicationInfo ?: return@mapNotNull null
+        return ris.parallelStream().map { one(it, pm) }.toArray().mapNotNull { it as App? }       // names come out of each app's own files: slow one by one
+            .distinctBy { it.pkg }.sortedWith(compareBy<App>({ it.pkg != c.packageName }, { !it.owo }, { it.name.lowercase() }))
+    }
+    private fun one(ri: android.content.pm.ResolveInfo, pm: android.content.pm.PackageManager): App? {
+            val ai = ri.activityInfo?.applicationInfo ?: return null
             val sys = ai.flags and ApplicationInfo.FLAG_SYSTEM != 0 && ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP == 0
-            if (sys) return@mapNotNull null
+            if (sys) return null
             val files = listOf(ai.sourceDir) + (ai.splitSourceDirs?.toList() ?: emptyList())
             val fs = files.map { File(it) }.filter { it.canRead() }
-            if (fs.isEmpty()) return@mapNotNull null
-            App(ai.packageName, ai.loadLabel(pm).toString().trim(), fs, ai.packageName.startsWith("com.owo."))
-        }.distinctBy { it.pkg }.sortedWith(compareBy<App>({ it.pkg != c.packageName }, { !it.owo }, { it.name.lowercase() }))
+            if (fs.isEmpty()) return null
+            return App(ai.packageName, ai.loadLabel(pm).toString().trim(), fs, ai.packageName.startsWith("com.owo."))
     }
     fun icon(c: Context, pkg: String): Drawable? = try { c.packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
 

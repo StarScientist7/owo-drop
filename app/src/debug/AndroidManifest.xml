@@ -3,5 +3,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <receiver android:name="com.owo.drop.WidgetPreview" android:exported="true" />
+        <receiver android:name="com.owo.drop.TestEar" android:exported="true" />
     </application>
 </manifest>

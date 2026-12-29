@@ -15,7 +15,7 @@ import java.util.Locale
  */
 object Backup {
     const val APP = "owo-drop"
-    const val WHAT = "your drop history (how much you've moved and what landed recently)"
+    const val WHAT = "your totals (how much you've dropped and the data you saved)"
     /** prefs file -> the keys that travel (null = all of them) */
     private val PREFS: Map<String, Set<String>?> = mapOf("stats" to null)
     private val FILES: List<String> = emptyList()

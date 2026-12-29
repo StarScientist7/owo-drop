@@ -22,8 +22,8 @@ class DropService : Service() {
         const val HOST = "host"; const val JOIN = "join"; const val STOP = "stop"
         @Volatile var running: DropService? = null
         // the mode is set right away, so the screen never sees "nothing running" before the service starts
-        fun host(c: Context, mode: String) { Hub.mode = mode; if (Hub.net == null) Hub.status = "Opening your drop network…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(HOST).putExtra("mode", mode)) }
-        fun join(c: Context, ssid: String, pass: String) { Hub.mode = "join"; Hub.status = "Joining the drop…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(JOIN).putExtra("ssid", ssid).putExtra("pass", pass)) }
+        fun host(c: Context, mode: String) { Hub.mode = mode; Nearby.letGo(); if (Hub.net == null) Hub.status = "Opening your drop network…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(HOST).putExtra("mode", mode)) }
+        fun join(c: Context, ssid: String, pass: String) { Hub.mode = "join"; Nearby.letGo(); Hub.status = "Joining the drop…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(JOIN).putExtra("ssid", ssid).putExtra("pass", pass)) }
         fun stop(c: Context) { c.startService(Intent(c, DropService::class.java).setAction(STOP)) }
         /** set by the screen: what to do with a joined drop (catch its files, or send ours) */
         @Volatile var joinedInfo: JSONObject? = null
@@ -35,7 +35,7 @@ class DropService : Service() {
     private var join: Join? = null
     private var wake: PowerManager.WakeLock? = null
     @Volatile private var stopping = false
-    private val tick = object : Runnable { override fun run() { notifyNow(); main.postDelayed(this, 1000) } }
+    private val tick = object : Runnable { override fun run() { notifyNow(); server?.sweep(); main.postDelayed(this, 1000) } }
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -93,7 +93,11 @@ class DropService : Service() {
     }
 
     private fun startJoin(ssid: String, pass: String) {
-        Hub.mode = "join"; Hub.error = ""; Hub.status = "Joining the drop…"; Hub.xfers.clear(); Hub.changed()
+        Hub.mode = "join"; Hub.error = ""; Hub.status = "Joining the drop…"; Hub.xfers.clear(); Hub.changed(); stopping = false
+        if (host != null) {        // this phone was showing its own code when a nearby phone knocked: close that network first
+            server?.stop(); server = null; host?.stop(); host = null; Hub.net = null; Hub.lanKey = null
+            main.postDelayed({ if (!stopping) startJoin(ssid, pass) }, 900); return
+        }
         val j = Join(this); join = j
         j.go(ssid, pass) { ok, why ->
             if (!ok) { Hub.error = why ?: "Couldn't join the drop."; Hub.status = ""; Hub.changed(); end(keepError = true); return@go }
@@ -167,9 +171,10 @@ class DropService : Service() {
         Thread {
             val items = Server(this, {}, {}).describe(uris)
             val msg = try { Catcher.send(this, join?.network, items, Hub.peerName) { stopping } } catch (e: Exception) { "That didn't go through. Stay close and try again." }
+            if (stopping) return@Thread
             val bytes = Hub.xfers.filter { it.state == "ok" }.sumOf { it.done }
             Stats.moved(this, bytes)
-            Hub.status = "sent:$msg"; Hub.changed()
+            Hub.left = Hub.missed(items); Hub.status = "sent:$msg"; Hub.changed()
             main.post { leaveJoin() }
         }.start()
     }
@@ -241,9 +246,9 @@ class DropService : Service() {
     fun end(keepError: Boolean = false) {
         stopping = true
         main.removeCallbacks(tick)
-        server?.stop(); server = null
-        host?.stop(); host = null
-        join?.leave(); join = null
+        Catcher.hangUp(); server?.stop(); server = null
+        val h = host; val j = join; host = null; join = null
+        main.postDelayed({ h?.stop(); j?.leave() }, 300)          // the goodbye travels first, then the network goes
         Hub.net = null; Hub.lanKey = null
         val err = Hub.error; val st = Hub.status
         if (!keepError) { Hub.items = emptyList(); Hub.offers.clear() }

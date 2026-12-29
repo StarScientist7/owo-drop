@@ -30,6 +30,8 @@ object NetUtil {
     } catch (_: Exception) { emptyList() }
     /** this phone's address on the normal Wi-Fi (or hotspot / cable), never the drop network's */
     fun lanIp(): String? = ipv4().firstOrNull { (ip, n) -> (n.startsWith("wlan") || n.startsWith("swlan") || n.startsWith("ap") || n.startsWith("eth")) && !ip.startsWith("192.168.49.") }?.first
+    /** still inside a drop's own network? (Wi-Fi Direct: once the sender closes it, it never comes back) */
+    fun onDrop() = ipv4().any { it.first.startsWith("192.168.49.") }
     fun deviceName(c: Context): String =
         (Settings.Global.getString(c.contentResolver, "device_name") ?: Build.MODEL ?: "Phone").trim().ifBlank { "Phone" }
     fun open(net: Network?, url: String, timeoutMs: Int = 8000): HttpURLConnection =
@@ -72,7 +74,8 @@ class Host(private val c: Context) {
             })
         }
         m.removeGroup(ch, null)
-        h.postDelayed({ if (!stopped) create(if (oldPhones(c)) WifiP2pConfig.GROUP_OWNER_BAND_2GHZ else WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, 1) }, 600)
+        val asked = Nearby.ask(c, ssid, pass)
+        h.postDelayed({ Nearby.letGo(); if (!stopped) create(if (oldPhones(c)) WifiP2pConfig.GROUP_OWNER_BAND_2GHZ else WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, 1) }, if (asked) Nearby.HEAD_START else 600)
     }
 
     private fun info(ssid: String, pass: String, tries: Int, done: (Hub.Net?, String?) -> Unit) {
@@ -108,6 +111,7 @@ class Join(private val c: Context) {
         val cfg = WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(pass).build()
         m.cancelConnect(ch, null); m.removeGroup(ch, null)
         h.postDelayed({
+            var tried = System.currentTimeMillis(); var tries = 1
             m.connect(ch, cfg, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() { log("p2p connect accepted") }
                 override fun onFailure(reason: Int) { log("p2p connect failed $reason"); if (!over) plain(ssid, pass, ::end) }
@@ -120,10 +124,17 @@ class Join(private val c: Context) {
                     h.post {
                         when {
                             ok -> end(true, null)
-                            System.currentTimeMillis() - start > 16000 -> {   // leave the half-joined Wi-Fi Direct group first: two links on 192.168.49.x
+                            System.currentTimeMillis() - start > 20000 -> {   // leave the half-joined Wi-Fi Direct group first: two links on 192.168.49.x
                                 m.cancelConnect(ch, null); m.removeGroup(ch, null)   //  (Android 16 keeps a dead p2p0) and nothing gets through
                                 h.postDelayed({ plain(ssid, pass, ::end) }, 1500) }
-                            else -> h.postDelayed({ poll() }, 900)
+                            else -> {   // Android looks for the drop once and gives up after 4 s if it missed it (a Galaxy A56 did): knock again
+                                if (tries < 5 && System.currentTimeMillis() - tried > 3000) m.requestNetworkInfo(ch) { ni ->
+                                    if (!over && !finished && !ni.isConnectedOrConnecting) {
+                                        tries++; tried = System.currentTimeMillis(); log("p2p connect again, try $tries")
+                                        m.connect(ch, cfg, object : WifiP2pManager.ActionListener {
+                                            override fun onSuccess() {}
+                                            override fun onFailure(reason: Int) { log("p2p connect again failed $reason") } }) } }
+                                h.postDelayed({ poll() }, 900) }
                         }
                     }
                 }.start()

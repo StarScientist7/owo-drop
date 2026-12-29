@@ -1,6 +1,6 @@
 package com.owo.drop
 
-// Tiny local memory: total moved, and the "Landed recently" list on the home screen. Never leaves the phone.
+// Tiny local memory: total moved, and the last few landings (Home's History row falls back on them after a restore). Never leaves the phone.
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,5 +16,6 @@ object Stats {
         for (i in 0 until minOf(a.length(), 9)) n.put(a.get(i))
         p(c).edit().putString("recent", n.toString()).apply()
     }
+    fun forget(c: Context) { p(c).edit().remove("recent").apply() }
     fun recent(c: Context): JSONArray = try { JSONArray(p(c).getString("recent", "[]")) } catch (_: Exception) { JSONArray() }
 }

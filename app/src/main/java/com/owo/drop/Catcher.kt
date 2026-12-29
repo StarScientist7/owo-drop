@@ -29,25 +29,34 @@ object Catcher {
 
     private fun one(c: Context, net: Network?, i: Int, x: Hub.Xfer, stop: () -> Boolean) = download(c, net, "$base/f/$i", x, "OWO DROP", stop)
 
+    /** the connection a file is coming in on. Stop hangs up before it leaves the network, or the sender waits on a dead line */
+    @Volatile private var line: java.net.HttpURLConnection? = null
+    fun hangUp() { val l = line ?: return; line = null; Thread { try { l.disconnect() } catch (_: Exception) {} }.start() }
+
     private fun download(c: Context, net: Network?, url: String, x: Hub.Xfer, folder: String, stop: () -> Boolean): Boolean {
+        if (!Saver.fits(c, x.size)) { x.full = true; x.state = "fail"; Hub.changed(); return false }
         val (u, os, mime) = try { Saver.split(x.name, folder).let { (dir, base) -> Saver.open(c, base, x.mime, dir) } } catch (_: Exception) { x.state = "fail"; Hub.changed(); return false }
         x.mime = mime
         var tries = 0
         os.use { o ->
             while (!stop()) {
+                if (net == null && !NetUtil.onDrop()) break           // the sender closed the drop: no point in trying again
                 try {
                     val h = NetUtil.open(net, url).apply { setRequestProperty("User-Agent", ua(c)); if (x.done > 0) setRequestProperty("Range", "bytes=${x.done}-") }
+                    line = h
                     val code = h.responseCode
                     if (x.done > 0 && code == 200) throw IllegalStateException("no resume")   // started over: can't append safely
                     if (code != 200 && code != 206) throw IllegalStateException("http $code")
                     h.inputStream.use { s ->
                         val buf = ByteArray(256 * 1024)
-                        while (!stop()) { val r = s.read(buf); if (r < 0) break; o.write(buf, 0, r); x.done += r; Hub.changed() }
+                        while (!stop()) { val r = s.read(buf); if (r < 0) break
+                            try { o.write(buf, 0, r) } catch (e: Exception) { x.full = true; throw e }      // half a piece may be written: never carry on after it
+                            x.done += r; Hub.changed() }
                     }
                     h.disconnect()
                     if (x.size < 0 || x.done >= x.size) break
                 } catch (e: Exception) {
-                    if (e.message == "no resume" || ++tries > 6) break
+                    if (x.full || e.message == "no resume" || ++tries > 6) break
                     Thread.sleep(1200L * tries)                       // the link blipped: wait, then carry on where we stopped
                 }
             }
@@ -74,10 +83,10 @@ object Catcher {
                 c.contentResolver.openFileDescriptor(it.uri, "r")!!.use { p ->
                     val len = if (it.size >= 0) it.size else p.statSize
                     val q = NetUtil.open(net, "$base/up/$id/$i").apply { requestMethod = "PUT"; doOutput = true; setFixedLengthStreamingMode(len); setRequestProperty("User-Agent", ua(c)) }
-                    java.io.FileInputStream(p.fileDescriptor).use { s -> q.outputStream.use { o -> val buf = ByteArray(256 * 1024)
+                    try { java.io.FileInputStream(p.fileDescriptor).use { s -> q.outputStream.use { o -> val buf = ByteArray(256 * 1024)
                         while (!stop()) { val r = s.read(buf); if (r < 0) break; o.write(buf, 0, r); x.done += r; Hub.changed() } } }
-                    if (q.responseCode == 200) { x.state = "ok"; ok++ } else x.state = "fail"
-                    q.disconnect()
+                    if (q.responseCode == 200) { x.state = "ok"; ok++; Shelf.sent(c, it, Hub.partyName.ifBlank { "the party" }) } else x.state = "fail"
+                    } finally { q.disconnect() }      // stopped or failed halfway: hang up, or the other side waits for the rest
                 }
             } catch (_: Exception) { x.state = "fail" }
             Hub.changed()
@@ -148,24 +157,26 @@ object Catcher {
         }
         Hub.status = "Dropping to $to"; Hub.changed()
         val xs = items.map { Hub.Xfer(it.name, it.size, to, false) }; Hub.xfers.addAll(xs); Hub.changed()
-        var ok = 0
+        var ok = 0; var full = false; var gone = 0       // gone: deleted after it was picked, so coming closer won't help
         items.forEachIndexed { i, it ->
             if (stop()) return@forEachIndexed
             val x = xs[i]
             try {
-                val pfd = c.contentResolver.openFileDescriptor(it.uri, "r") ?: throw IllegalStateException("can't read")
+                val pfd = try { c.contentResolver.openFileDescriptor(it.uri, "r") } catch (_: java.io.FileNotFoundException) { gone++; null } ?: throw IllegalStateException("can't read")
                 pfd.use { p ->
                     val len = if (it.size >= 0) it.size else p.statSize
                     val q = NetUtil.open(net, "$base/up/$id/$i").apply { requestMethod = "PUT"; doOutput = true; setFixedLengthStreamingMode(len); setRequestProperty("User-Agent", ua(c)) }
-                    java.io.FileInputStream(p.fileDescriptor).use { s -> q.outputStream.use { o -> val buf = ByteArray(256 * 1024)
+                    try { java.io.FileInputStream(p.fileDescriptor).use { s -> q.outputStream.use { o -> val buf = ByteArray(256 * 1024)
                         while (!stop()) { val r = s.read(buf); if (r < 0) break; o.write(buf, 0, r); x.done += r; Hub.changed() } } }
-                    if (q.responseCode == 200) { x.state = "ok"; ok++ } else x.state = "fail"
-                    q.disconnect()
+                    if (q.responseCode == 200) { x.state = "ok"; ok++; Shelf.sent(c, it, to) } else x.state = "fail"
+                    } finally { q.disconnect() }      // stopped or failed halfway: hang up, or the other side waits for the rest
                 }
             } catch (_: Exception) { x.state = "fail" }
+            // it failed: ask why, so nobody is told to "stay close" when the other phone is simply full
+            if (x.state == "fail" && !stop() && try { NetUtil.open(net, "$base/api/offer/$id").let { q -> q.inputStream.use { JSONObject(it.readBytes().decodeToString()) }.also { q.disconnect() } }.optBoolean("full") } catch (_: Exception) { false }) { x.full = true; full = true }
             Hub.changed()
         }
-        return if (ok == items.size) "Landed! ${items.size} ${if (items.size == 1) "file" else "files"} dropped to $to." else "$ok of ${items.size} landed. Stay close and try the rest again."
+        return if (ok == items.size) "Landed! ${items.size} ${if (items.size == 1) "file" else "files"} dropped to $to." else if (full) "$ok of ${items.size} landed. $to is out of space." else if (gone > 0 && ok + gone == items.size) "$ok of ${items.size} landed. ${if (gone == 1) "The other one is" else "The other $gone are"} no longer on this phone." else "$ok of ${items.size} landed. Stay close and try the rest again."
     }
 
 }

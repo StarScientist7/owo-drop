@@ -63,6 +63,10 @@ object Pal {
     }
 }
 
+/** a full screen of ours: the phone's button bar wears the sky too, day or night */
+@Suppress("DEPRECATION") fun android.view.Window.wearSky() { navigationBarColor = Pal.sky; isNavigationBarContrastEnforced = false
+    decorView.systemUiVisibility = decorView.systemUiVisibility.let { f -> val l = android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR; if (Pal.dark) f and l.inv() else f or l } }
+
 fun Context.dp(v: Float) = v * resources.displayMetrics.density
 fun Context.dpi(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
 val HEAD: Typeface = Typeface.create("sans-serif", Typeface.BOLD)

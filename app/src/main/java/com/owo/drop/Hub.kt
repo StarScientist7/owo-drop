@@ -15,6 +15,7 @@ object Hub {
         val id = ids.incrementAndGet()
         @Volatile var done = 0L
         @Volatile var state = "go"          // go, ok, fail
+        @Volatile var full = false          // failed because the catching phone has no space left
         @Volatile var uri: Uri? = null       // where it landed (incoming)
         @Volatile var mime = ""
     }
@@ -23,6 +24,10 @@ object Hub {
         @Volatile var state = "wait"         // wait, yes, no
         @Volatile var lan = false             // from a computer on this Wi-Fi (DROP for PC)
         @Volatile var seen = System.currentTimeMillis()   // the sender's last "did they say yes?" check (every sender asks each second)
+        @Volatile var ended = 0               // files of it that landed or failed
+        @Volatile var full = false            // this phone ran out of space for it: the sender is told
+        @Volatile var watched = false         // it fills the Catch screen, so that screen's Stop is its Stop
+        @Volatile var over = false            // nothing more of it is coming
         val total get() = files.sumOf { it.second.coerceAtLeast(0) }
     }
     /** the network this phone opened */
@@ -46,6 +51,8 @@ object Hub {
     val named = java.util.concurrent.ConcurrentHashMap<Uri, Pair<String, String>>()
     /** files picked as part of a folder: uri -> "Folder/sub/file.ext" (FOLDERS, DROP feature #5) */
     val paths = java.util.concurrent.ConcurrentHashMap<Uri, String>()
+    /** a folder's files, already looked up while it was counted: asking Android again for thousands of them froze the screen */
+    val known = java.util.concurrent.ConcurrentHashMap<Uri, Item>()
     @Volatile var mode = ""                  // "" idle, "drop" (sharing files), "catch" (letting others send to me), "join" (catching from someone)
     @Volatile var items: List<Item> = emptyList()
     @Volatile var net: Net? = null
@@ -57,7 +64,16 @@ object Hub {
     val xfers = CopyOnWriteArrayList<Xfer>()
     val offers = ConcurrentHashMap<String, Offer>()
 
+    /** what didn't make it, ready for another try (nothing has to be picked twice) */
+    @Volatile var left: List<Uri> = emptyList()
+    fun missed(items: List<Item>): List<Uri> { val out = xfers.filter { !it.incoming }
+        return if (out.size == items.size) items.filterIndexed { i, _ -> out[i].state != "ok" }.map { it.uri } else items.map { it.uri } }
+
     private val main = Handler(Looper.getMainLooper())
+    /** when a file we were sending last ended, landed or broken off. The other phone gets a few seconds to fetch the next (or the rest) before we call it over */
+    @Volatile var brokeAt = 0L
+    fun broke() { brokeAt = System.currentTimeMillis(); main.postDelayed({ changed() }, GRACE + 200) }
+    const val GRACE = 5_000L
     private val ls = CopyOnWriteArrayList<() -> Unit>()
     @Volatile private var queued = false
     fun listen(f: () -> Unit) { ls += f }
@@ -68,7 +84,9 @@ object Hub {
         queued = true
         main.postDelayed({ queued = false; ls.forEach { it() } }, 140)
     }
-    fun reset() { mode = ""; items = emptyList(); net = null; status = ""; error = ""; peerName = ""; xfers.clear(); offers.clear(); album.clear(); peers.clear(); partyName = ""; Thumbs.clear(); changed() }
+    /** Stop on the catching side: the drop flowing in is cut off (call it while the offers are still listed) */
+    fun halt() { offers.values.forEach { if (it.watched && !it.over) { it.over = true; it.state = "stopped" } } }
+    fun reset() { halt(); mode = ""; items = emptyList(); net = null; status = ""; error = ""; peerName = ""; xfers.clear(); offers.clear(); album.clear(); peers.clear(); partyName = ""; left = emptyList(); Thumbs.clear(); changed() }
 
     fun esc(s: String) = s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace(":", "\\:").replace("\"", "\\\"")
     /** WIFI:T:WPA;S:name;P:pass;; -> (name, pass), or null when it's not a Wi-Fi code */

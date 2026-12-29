@@ -446,6 +446,9 @@ class Pilot(c: Context) : View(c) {
         if ((night || Pal.dark) && moving) { p.color = if (((t * 2).toInt() % 2) == 0) 0xFFFF4D4D.toInt() else 0x55FF4D4D; cv.drawCircle(15f, -12f, 1.4f, p); p.color = 0xFF4DFF88.toInt(); cv.drawCircle(-5f, -12f, 1.4f, p) }
     }
 
+    /** just OWO in his plane, for others to place (the Silver Pin bar): 0,0 is its middle, in dp */
+    fun sketch(cv: Canvas, time: Float) { t = time; spin = time * 40f; drawPlane(cv, true) }
+
     /** OWO's face: round O eyes, a w mouth, goggles up on the forehead */
     private fun drawHead(cv: Canvas, cx: Float, cy: Float, r: Float, asleep: Boolean, gogglesDown: Boolean = false) {
         p.style = Paint.Style.FILL; p.color = Pal.WHITE; cv.drawCircle(cx, cy, r, p)

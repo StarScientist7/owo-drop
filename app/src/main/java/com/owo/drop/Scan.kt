@@ -12,6 +12,7 @@ import com.journeyapps.barcodescanner.DecoratedBarcodeView
 class Scan : com.journeyapps.barcodescanner.CaptureActivity() {
     override fun initializeContent(): DecoratedBarcodeView {
         val v = super.initializeContent()
+        if (intent.getBooleanExtra("sending", false)) return v      // scanning from the radar: this phone has files to give, not a code to show
         val d = resources.displayMetrics.density
         addContentView(TextView(this).apply {
             text = "They don't have OWO DROP? Show my code instead ›"; setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER

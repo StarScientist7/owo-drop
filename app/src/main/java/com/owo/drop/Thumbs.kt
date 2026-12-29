@@ -19,13 +19,13 @@ object Thumbs {
         return null
     }
     /** Android's own preview first; for plain picture files, shrink the picture itself */
-    fun local(c: android.content.Context, u: android.net.Uri, mime: String): Bitmap? {
-        try { return c.contentResolver.loadThumbnail(u, android.util.Size(240, 240), null) } catch (_: Exception) {}
+    fun local(c: android.content.Context, u: android.net.Uri, mime: String, px: Int = 240): Bitmap? {
+        try { return c.contentResolver.loadThumbnail(u, android.util.Size(px, px), null) } catch (_: Exception) {}
         if (!mime.startsWith("image/")) return null
         return try {
             val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             c.contentResolver.openInputStream(u)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
-            var s = 1; while (o.outWidth / (s * 2) >= 240 && o.outHeight / (s * 2) >= 240) s *= 2
+            var s = 1; while (o.outWidth / (s * 2) >= px && o.outHeight / (s * 2) >= px) s *= 2
             c.contentResolver.openInputStream(u)?.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = s }) }
         } catch (_: Exception) { null }
     }

@@ -27,9 +27,12 @@ class Mover(private val a: Activity, private val pickPhotos: () -> Unit, private
 
     fun show() {
         box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Pal.sky); setPadding(dpi(20), dpi(40), dpi(20), dpi(20)) }
-        dlg.setContentView(android.widget.ScrollView(a).apply { setBackgroundColor(Pal.sky); addView(box) })
-        load(); fill(); dlg.show()
+        box.clearNav(); dlg.setContentView(android.widget.ScrollView(a).apply { setBackgroundColor(Pal.sky); addView(box) })
+        dlg.window?.wearSky(); load(); fill(); dlg.show()
     }
+    /** day turned to night (or back) while it was open */
+    fun repaint() { if (dlg.isShowing) { box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Pal.sky); setPadding(dpi(20), dpi(40), dpi(20), dpi(20)) }
+        box.clearNav(); dlg.setContentView(android.widget.ScrollView(a).apply { setBackgroundColor(Pal.sky); addView(box) }); dlg.window?.wearSky(); fill() } }
     private fun load() = thread {
         val l = try { AppKit.list(a).filter { it.pkg != a.packageName } } catch (_: Exception) { emptyList() }
         val s = if (musicOk) try { a.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.SIZE), "${MediaStore.Audio.Media.SIZE} > 50000", null, null)?.use { q ->

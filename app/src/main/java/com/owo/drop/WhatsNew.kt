@@ -7,13 +7,13 @@ import android.content.pm.ApplicationInfo
 object WhatsNew {
     /** the release these notes belong to: update both with every release.
      *  STAR's rule: at most 5 items and at most 2 jokes (share line + one more); the rest short and plain. */
-    const val FOR = "1.4.0"
+    const val FOR = "1.5.0"
     val ITEMS: List<Pair<String, String>> = listOf(
-        "Apps, Music, Folders and more" to "One picker with tabs. Share apps too: they install on the other phone.",
-        "New phone? Move in" to "Move apps, music, photos and files to your new phone. No data, no cable.",
-        "Phones nearby, no code" to "Phones with DROP open just show up. Tap one to send.",
-        "Caught shelf" to "Everything you received, sorted by who sent it. Search it, open it, pass it on.",
-        "Simpler screens" to "One code to scan. Everything else hides behind one button. Fewer taps, more drops.")
+        "A radar for your friends" to "Tap Drop and see who has DROP open nearby. Tap them, pick your files, done.",
+        "Your gallery, inside DROP" to "Photos and videos straight from your phone, songs with their covers. All offline.",
+        "History" to "Everything you sent and caught, in one place. Tick files to drop them again.",
+        "Drops that keep going" to "Leave the app or turn the screen off. OWO keeps flying.",
+        "OWO needs a runway" to "Under Share, he's five friends away from your Silver Pin. He can't fly there on compliments.")
 
     private fun p(c: Context) = c.getSharedPreferences("whatsnew", Context.MODE_PRIVATE)
     private fun ver(c: Context) = (c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "").removeSuffix("-test")

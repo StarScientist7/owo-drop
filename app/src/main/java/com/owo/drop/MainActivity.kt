@@ -47,7 +47,12 @@ class MainActivity : Activity() {
     private var landedShown = false
     private var scroll: ScrollView? = null
     private var dropCardV: View? = null; private var catchCardV: View? = null; private var partyV: View? = null; private var toolsV: View? = null
-    private var pcSlot: LinearLayout? = null; private var pcSeen = ""   // DROP for PC: computers on this Wi-Fi, on Home
+    // THE RADAR (STAR, 2026-12-28): Drop -> who -> what -> gone. Picks are never lost: they wait here until something lands or Home shows.
+    private var waiting: List<Uri> = emptyList()        // files picked, looking for someone to give them to
+    private var aim: Dev? = null                        // tapped on the radar, files being chosen
+    private var noteAim = false; private var scanning = false
+    private var radar: RadarView? = null; private var radarSlot: LinearLayout? = null; private var radarSig = ""; private var radarAt = 0L; private var wifiWas = false
+    private var autoCatch: Pair<Int, Long>? = null      // already said yes to exactly this many files and bytes: don't ask twice
     private var updSlot: FrameLayout? = null
     private var wasWelcomed = false
     private var shownDark = false
@@ -72,18 +77,23 @@ class MainActivity : Activity() {
         super.onConfigurationChanged(c)
         if (forcedNight != null) return
         Pal.sync(this)
-        if (Pal.dark != shownDark) show(screen)
+        if (Pal.dark != shownDark) { show(screen); picker?.repaint(); mover?.repaint(); history?.repaint() }
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
     override fun onResume() {
-        PcKit.refresh(this); AppKit.resume(this); if (Hub.mode == "") Nearby.start(this)            // keeps the Windows copy of DROP for PC fresh (unmetered only)
-        super.onResume(); Hub.listen(listener); Lan.start(this); refresh()
+        PcKit.refresh(this); AppKit.resume(this); if (Hub.mode == "" || Hub.mode == "catch") Nearby.start(this)            // keeps the Windows copy of DROP for PC fresh (unmetered only)
+        super.onResume(); picker?.back(); finger = false; Hub.listen(listener); Lan.start(this); refresh()
         Updater.resume(this); Love.onReply = { Kit.reply(this, it) }; Love.resume(this)
+        if (screen == "radar" || screen == "ready") { root.removeCallbacks(radarTick); root.post(radarTick) }
         if (screen == "home") nudges()
+        root.postDelayed({ if (!isDestroyed) Picker.warm(this) }, 1500)
         Updater.check(this, Kit.REPO, false) { r -> updStrip(); if (screen == "home") r?.let { offerUpdate(it) } }
     }
     // nearby discovery only while DROP is on screen (a drop to a nearby phone keeps announcing until it ends)
-    override fun onPause() { if (nearTo == null) Nearby.stop(); Lan.stopWhenIdle(); Hub.unlisten(listener); Love.onReply = null; Love.pause(this); super.onPause() }
+    override fun onPause() {
+        val back = aim != null || scanning          // choosing files or scanning a code: gone for a moment, stay visible
+        if (nearTo == null || Hub.mode != "drop") { if (back) Nearby.stopIn(180_000) else Nearby.stop() }
+        root.removeCallbacks(radarTick); Lan.stopWhenIdle(if (back) 180 else 60); Hub.unlisten(listener); Love.onReply = null; Love.pause(this); super.onPause() }
 
     // ------------------------------------------------------------------ the OWO kit
     /** one gentle thing at a time on Home: sorry-note after a crash, friend cheer, invite ask, or a tip ask */
@@ -113,8 +123,8 @@ class MainActivity : Activity() {
         if (screen != "home") show("home")
         val sc = scroll ?: return
         sc.post { sc.smoothScrollTo(0, 0); Tour.run(this, sc, listOf(
-            Stop("drop", "Pick photos, videos, apps or whole folders. OWO DROP opens its own little Wi-Fi: your friend scans the code and catches them. No data, no internet.", { listOfNotNull(dropCardV) }),
-            Stop("catch", "Getting files? Tap Catch and scan your friend's code. Friend has no OWO DROP? Tap the button at the bottom of the camera and they send to your code instead.", { listOfNotNull(catchCardV) }),
+            Stop("drop", "Tap Drop and the radar shows who has OWO DROP open. Tap them, pick photos, videos, apps or whole folders, done. No data, no internet.", { listOfNotNull(dropCardV) }),
+            Stop("catch", "Getting files? Tap Catch and you show up on your friend's radar. No OWO DROP on their phone? Show them your code instead.", { listOfNotNull(catchCardV) }),
             Stop("party drop", "At a party, wedding or class trip: everyone adds their pics to one album and gets everyone else's. No more \"send me the pics\".", { listOfNotNull(partyV) }),
             Stop("keepsakes", "Friends who type your invite code earn you keepsakes: 5 friends get you the Silver Pin, 20 get you the Gold Crown plus First Class. Your code and how close you are live under the paper plane.", { listOfNotNull(toolsV) }),
             Stop("share and  i ", "The paper plane shares OWO DROP with a friend. The  i  holds updates, back up, Support OWO and this tour again.", { listOfNotNull(toolsV) }))) }
@@ -123,21 +133,28 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ entry points
     private fun handle(i: Intent?) {
         i ?: return
-        if (i.getStringExtra("owo_widget") == "catch") { i.removeExtra("owo_widget"); if (Hub.mode == "") scan(); return }
+        if (i.getStringExtra("owo_widget") == "catch") { i.removeExtra("owo_widget"); if (Hub.mode == "") show("ready"); return }
         val uris = when (i.action) {
             Intent.ACTION_SEND -> listOfNotNull(if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM))
             Intent.ACTION_SEND_MULTIPLE -> (if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)).orEmpty()
             else -> emptyList()
         }
         if (uris.isNotEmpty()) { i.action = null; picked(uris, "drop") }
+        if (BuildConfig.DEBUG && i.getBooleanExtra("selfcatch", false)) { i.removeExtra("selfcatch"); Thread {      // test hook: this phone catches its own drop, over the direct road's code
+            val fs = org.json.JSONArray().apply { Hub.items.forEach { put(org.json.JSONObject().put("name", it.name).put("size", it.size).put("mime", it.mime)) } }; val t0 = System.currentTimeMillis()
+            val n = Catcher.catchAll(this, null, fs, "Myself") { false }
+            android.util.Log.i("OwoDrop", "selfcatch $n of ${fs.length()} in ${System.currentTimeMillis() - t0} ms, full=${Hub.xfers.any { it.incoming && it.full }}") }.start() }
         val testParty = i.hasExtra("party")
+        if (BuildConfig.DEBUG && i.hasExtra("allcloud")) { Gallery.allCloud = i.getBooleanExtra("allcloud", false); Gallery.slow = i.getIntExtra("slow", 0).toLong(); Gallery.noNet = i.getBooleanExtra("nonet", false) }   // test hooks: cloud-only photos
+        if (BuildConfig.DEBUG && i.hasExtra("oldgallery")) Gallery.off = i.getBooleanExtra("oldgallery", false)   // test hook: the "Open gallery" card of older phones
+        if (BuildConfig.DEBUG && i.hasExtra("gap")) Nearby.gap = i.getIntExtra("gap", 8_000).toLong().also { Nearby.hold = i.getBooleanExtra("hold", true) }   // test hook: how soon to search again
         if (BuildConfig.DEBUG && i.getBooleanExtra("testfiles", false)) { i.removeExtra("testfiles"); Thread {   // test hook: files made inside the test copy's own folder
             val dir = java.io.File(getExternalFilesDir(null), "test").apply { mkdirs() }
-            val big = java.io.File(dir, "big-test.bin"); if (!big.exists()) big.outputStream().use { o -> val r = java.util.Random(7); val b = ByteArray(1 shl 20); repeat(60) { r.nextBytes(b); o.write(b) } }
+            val huge = i.getBooleanExtra("huge", false); val big = java.io.File(dir, if (huge) "huge-test.bin" else "big-test.bin"); if (!big.exists()) big.outputStream().use { o -> val r = java.util.Random(7); val b = ByteArray(1 shl 20); repeat(if (huge) 700 else 60) { r.nextBytes(b); o.write(b) } }
             val pic = java.io.File(dir, "sky photo.jpg"); if (!pic.exists()) pic.outputStream().use { o -> Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Pal.sky) }.compress(Bitmap.CompressFormat.JPEG, 90, o) }
             val note = java.io.File(dir, "note.txt"); note.writeText("OWO DROP test note\n")
             val us = listOf(big, pic, note).map { Uri.fromFile(it) }
-            runOnUiThread { if (testParty) root.postDelayed({ picked(us, "party") }, 4000) else picked(us, "drop") } }.start() }
+            runOnUiThread { if (testParty) root.postDelayed({ picked(us, "party") }, 4000) else picked(us, if (i.hasExtra("radar")) "drop" else "code") } }.start() }
         if (BuildConfig.DEBUG) i.getStringExtra("party")?.let { name -> i.removeExtra("party"); Hub.partyName = name; needPerms { DropService.host(this, "party"); show("party") } }
         if (BuildConfig.DEBUG) i.getStringExtra("join")?.let { i.removeExtra("join"); scanned(it) }   // test hook: skip the camera
     }
@@ -145,6 +162,7 @@ class MainActivity : Activity() {
     @Deprecated("Activity result") override fun onActivityResult(r: Int, code: Int, data: Intent?) {
         if (Kit.backupResult(this, r, code == RESULT_OK, data?.data) { show("home") }) return
         super.onActivityResult(r, code, data)
+        if (r == 30) scanning = false
         if (r == 30 && code == Scan.SHOW_MINE) { catchHost(); return }     // "they don't have OWO DROP": show this phone's code
         if (code != RESULT_OK || data == null) return
         if (moverReq && (r == 10 || r == 11)) { moverReq = false
@@ -163,13 +181,34 @@ class MainActivity : Activity() {
     private fun picked(uris: List<Uri>, forWhat: String) {
         if (uris.isEmpty()) return
         if (forWhat == "send") { sendStarted = true; show("sending"); DropService.running?.sendNow(uris); return }
-        if (forWhat.startsWith("pc:")) { val p = Lan.pcs[forWhat.removePrefix("pc:")] ?: return say("That computer went quiet. Is DROP still open on it?")
-            Hub.xfers.clear(); landedShown = false; show("sending"); Lan.send(this, p, uris); return }
+        if (forWhat == "dev") { val d = aim; aim = null; if (d != null) sendTo(d, uris) else { waiting = uris; show("radar") }; return }
         if (forWhat == "party") { DropService.running?.partyAdd(uris); return }
-        val items = Server(this, {}, {}).describe(uris)
-        Hub.items = (Hub.items + items).distinctBy { it.uri }
-        needPerms { if (wifiOn()) { DropService.host(this, "drop"); step2 = false; show("drop") } }
+        if (forWhat == "code" || Hub.mode != "") hostCode(uris) else { waiting = uris; show("radar") }      // shared from the gallery, moving in, passing on: who gets it?
     }
+
+    /** opens this phone's drop network with [uris] in it (and its code on screen). More files join a drop that is already open. */
+    private fun hostCode(uris: List<Uri>) {
+        val more = Hub.mode == "drop"
+        if (!more) waiting = uris
+        needPerms { if (wifiIsOn()) {
+            val items = Server(this, {}, {}).describe(uris)
+            Hub.items = if (more) (Hub.items + items).distinctBy { it.uri } else items
+            if (!more) { Hub.xfers.clear(); landedShown = false }
+            if (!more) Nearby.askFirst = nearTo
+            DropService.host(this, "drop"); step2 = false; show("drop") } else if (!more) show("radar") }
+    }
+
+    /** phones go direct (many times faster than through a router); computers and older DROPs go over the Wi-Fi both are on */
+    private fun sendTo(d: Dev, uris: List<Uri>) {
+        if (d.near != null && !(d.near.old && d.lan != null)) { waiting = uris; nearTo = d.near; nearLan = d.lan; hostCode(uris) }
+        else d.lan?.let { lanSend(it, uris) }
+    }
+    private fun lanSend(p: Lan.Peer, uris: List<Uri>) {
+        waiting = uris; nearTo = null; nearLan = null
+        Hub.xfers.clear(); landedShown = false; noteMode = false; show("sending"); Lan.send(this, p, uris)
+    }
+    /** back to the radar with the files still in hand */
+    private fun again(uris: List<Uri>) { if (DropService.running != null) DropService.stop(this); Lan.cancel(); Hub.reset(); waiting = uris; show("radar") }
 
     private fun scanned(qr: String) {
         val w = Hub.parseWifi(qr)
@@ -199,12 +238,15 @@ class MainActivity : Activity() {
 
     private var picker: Picker? = null
     private var mover: Mover? = null; private var moverReq = false
-    /** CAUGHT SHELF (DROP feature #4) */
-    private fun shelf() = ShelfView(this, { parts -> AppKit.install(this, parts) }, { uris -> picked(uris, "drop") }) {
+    private var history: ShelfView? = null
+    /** HISTORY: everything caught and sent */
+    private fun shelf() { history = ShelfView(this, { parts -> AppKit.install(this, parts) }, { uris -> picked(uris, "drop") },
+        askClear = { yes -> ask("Clear your history?", "Only the list goes. The files stay right where they are.", Choice("Clear the list", true) { yes() }, Choice("Keep it")) },
+        onClose = { history = null; if (screen == "home") show("home") }) {
         val u = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FOWO%20DROP")
         try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "vnd.android.document/directory").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
         catch (_: Exception) { try { startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) { say("Open Files › Download › OWO DROP") } }
-    }.show()
+    }.also { it.show() } }
     private fun galleryForMove() {
         val i = Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
         try { startActivityForResult(i, 10) } catch (_: Exception) { files() }
@@ -212,16 +254,19 @@ class MainActivity : Activity() {
     /** the tabbed picker (Apps · Photos · Videos · Music · Files), one basket, one drop */
     private fun pick(forWhat: String) {
         afterPick = forWhat
-        picker = Picker(this) { uris -> picker = null; picked(uris, forWhat) }.also { it.show() }
+        val to = if (forWhat == "dev") aim else null
+        picker = Picker(this, onClose = { if (picker != null) { picker = null; if (forWhat == "dev") aim = null } },
+            title = if (to != null) "Dropping to ${to.name}" else "What are you dropping?") { uris -> picker = null; picked(uris, forWhat) }.also { it.show() }
     }
     private fun files() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 11)
 
     /** this phone shows a code so anyone can send to it (with or without OWO DROP) */
     private fun catchHost() = needPerms { if (wifiOn()) { DropService.host(this, "catch"); step2 = false; show("catchhost") } }
-    private fun scan() {
+    private fun scan(sending: Boolean = false) {
+        scanning = true
         val o = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the code on their screen")
             .setBeepEnabled(false).setOrientationLocked(true).setCaptureActivity(Scan::class.java)
-        startActivityForResult(o.createScanIntent(this), 30)
+        startActivityForResult(o.createScanIntent(this).putExtra("sending", sending), 30)
     }
 
     // ------------------------------------------------------------------ permissions and Wi-Fi
@@ -234,6 +279,7 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) {
         if (r == Picker.REQ_MUSIC) { picker?.musicResult(); mover?.refreshMusic(); return }
+        if (r == Picker.REQ_SHOTS) { picker?.shotsResult(); return }
         if (r != 40) return
         val wifiPerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
         if (checkSelfPermission(wifiPerm) == PackageManager.PERMISSION_GRANTED) afterPerms?.invoke()
@@ -249,7 +295,7 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ screens
     private fun show(s: String) {
-        screen = s; root.removeAllViews(); dyn = null; owo = null
+        screen = s; root.removeAllViews(); dyn = null; owo = null; radar = null; radarSlot = null; root.removeCallbacks(radarTick)
         forcedNight?.let { Pal.set(it) } ?: Pal.sync(this); shownDark = Pal.dark
         val partySky = s == "party" || s == "partyguest"
         root.night(partySky); root.retheme()
@@ -268,17 +314,20 @@ class MainActivity : Activity() {
             "drop" -> { bar(page, "Drop zone"); strip(page, 104); dyn(page) }
             "catchhost" -> { bar(page, "Catch"); strip(page, 104); dyn(page) }
             "catch" -> catchMenu(page)
+            "radar", "ready" -> radarPage(page)
             "party", "partyguest" -> { bar(page, Hub.partyName.ifBlank { "Party Drop" }, light = true); strip(page, 104); owo?.party = true; owo?.partyName = Hub.partyName; dyn(page) }
             else -> { bar(page, when (s) { "joining" -> "Catch"; "sending" -> "Drop"; else -> "Catch" }); strip(page, 170); dyn(page) }
         }
         refresh()
     }
     /** OWO's own sky strip (kept outside the refreshing part so he never restarts) */
-    private fun strip(page: LinearLayout, h: Int) { owo = Pilot(this).also { page.addView(it, lp(-1, dpi(h))) } }
+    private fun strip(page: LinearLayout, h: Int) { page.clipChildren = false; page.clipToPadding = false      // his tail and the clouds may hang out of the strip (behind the words), never cut off
+        owo = Pilot(this).also { page.addView(it, lp(-1, dpi(h))) } }
     private fun dyn(page: LinearLayout) { dyn = col(0, 0, 0, 0).also { page.addView(it, lp(-1, -2)) } }
 
     private fun home(page: LinearLayout) {
-        if (Hub.mode == "") { nearTo = null; Nearby.endOffer(this); Nearby.start(this) }
+        waiting = emptyList(); aim = null; noteAim = false; autoCatch = null
+        if (Hub.mode == "") { nearTo = null; nearLan = null; Nearby.endOffer(this); Nearby.start(this) }
         val top = row().apply { gravity = Gravity.CENTER_VERTICAL }
         val title = col(0, 0, 0, 0).apply { clipChildren = false; clipToPadding = false }
         title.addView(Wordmark(this, "OWO DROP", 30f), lp(-1, -2).apply { leftMargin = -dpi(4) })
@@ -298,8 +347,8 @@ class MainActivity : Activity() {
         updSlot = FrameLayout(this).also { page.addView(it, lp(-1, -2)) }; updStrip()
         val skyBox = View(this).also { page.addView(it, lp(-1, dpi(230))) }
         val grid = row()
-        val dropCard = bigCard("Drop", "Send files", "up", Pal.dropCard, Pal.WHITE) { pick("drop") }
-        val catchCard = bigCard("Catch", "Receive files", "down", Pal.white, Pal.navy) { scan() }     // straight to the camera (STAR, 2026-12-23)
+        val dropCard = bigCard("Drop", "Send files", "up", Pal.dropCard, Pal.WHITE) { show("radar") }                         // who first, then what (STAR, 2026-12-28)
+        val catchCard = bigCard("Catch", "Receive files", "down", Pal.white, Pal.navy) { show("ready") }     // visible on every radar nearby; the camera is one tap away
         dropCardV = dropCard; catchCardV = catchCard
         grid.addView(dropCard, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(6) })
         grid.addView(catchCard, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(6) })
@@ -331,19 +380,17 @@ class MainActivity : Activity() {
             addView(Icon(context, "next", Pal.navy, 18))
             setOnClickListener { mover = Mover(this@MainActivity, { picker = null; moverReq = true; galleryForMove() }, { moverReq = true; files() }) { uris -> mover = null; picked(uris, "drop") }.also { it.show() } }
         }, lp(-1, -2).apply { topMargin = dpi(10) })
-        pcSlot = col(0, 0, 0, 0).also { page.addView(it, lp(-1, -2)) }; pcSeen = "-"
+        // HISTORY (STAR, 2026-12-28): one slim row, the whole story behind it
         val rec = Stats.recent(this)
-        if (rec.length() > 0) {
-            val card = card(Pal.glass).apply { setPadding(dpi(16), dpi(14), dpi(16), dpi(8)); background = round(Pal.glass, 26f, Pal.edge, 1f) }
-            card.addView(row().apply { gravity = Gravity.CENTER_VERTICAL
-                addView(text("LANDED RECENTLY", 11f, Pal.ink2, MED).apply { letterSpacing = 0.12f }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(text("All caught ›", 13.5f, Pal.rust, HEAD).apply { setPadding(dpi(10), dpi(4), 0, dpi(4)); setOnClickListener { shelf() } }) })
-            for (i in 0 until minOf(rec.length(), 3)) {
-                val e = rec.getJSONObject(i)
-                val secs = e.optLong("s")
-                card.addView(fileRow(e.optString("l"), "from ${e.optString("f")} · ${mb(e.optLong("b"))}" + (if (secs > 0) " · $secs s" else ""), null, -1f, null))
-            }
-            page.addView(card, lp(-1, -2).apply { topMargin = dpi(16) })
+        if (Shelf.any(this) || rec.length() > 0) {
+            val last = text("", 13f, Pal.ink2).apply { gravity = Gravity.END; maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }
+            page.addView(row().apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(18), dpi(13), dpi(14), dpi(13)); background = round(Pal.glass, 22f, Pal.edge, 1f); isClickable = true; contentDescription = "History. Everything you caught and sent"
+                foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22000000), null, round(Color.BLACK, 22f))
+                addView(Icon(context, "clock", Pal.navy, 20)); addView(text("History", 17f, Pal.navy, HEAD).apply { setPadding(dpi(10), 0, dpi(12), 0) })
+                addView(last, LinearLayout.LayoutParams(0, -2, 1f)); addView(Icon(context, "next", Pal.navy, 18), lp(-2, -2).apply { marginStart = dpi(6) })
+                setOnClickListener { shelf() } }, lp(-1, -2).apply { topMargin = dpi(10) })
+            Thread { val s = Shelf.line(this).ifEmpty { rec.optJSONObject(0)?.let { "${it.optString("l")} from ${it.optString("f")}" } ?: "" }; runOnUiThread { last.text = s } }.start()
         }
         page.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         page.addView(text(footer(), 15f, Pal.brown, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(22), 0, 0) })
@@ -361,30 +408,58 @@ class MainActivity : Activity() {
 
     private var errBox: android.app.Dialog? = null   // the last error, closed when a new join starts so it never sits on a good one
 
+    /** said before the yes, not after a failed catch */
+    private fun tight(bytes: Long) = if (Saver.fits(this, bytes)) "" else "\n\nNot enough space: this phone has ${mb(Saver.room(this))} free."
+    /** a finger is down: redrawing now would swap the button under it, and the tap would be lost */
+    private var finger = false
+    private var owed = false
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) finger = true
+        val used = super.dispatchTouchEvent(e)
+        if (e.actionMasked == android.view.MotionEvent.ACTION_UP || e.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
+            root.post { finger = false; if (owed) { owed = false; refresh() } }      // posted: the button's own click goes first
+        return used
+    }
+
     /** redraws the moving parts of the current screen */
     private var knockBox: android.app.Dialog? = null
     private fun refresh() {
-        Nearby.knock?.let { k -> Nearby.knock = null; if (Hub.mode == "") { knockBox?.dismiss()
-            knockBox = ask("${k.from} wants to drop to you", "They're right next to you. No data used. You'll see what it is before anything lands.",
-                Choice("Let's see", true) { needPerms { if (wifiOn()) { landedShown = false; errBox?.dismiss(); errBox = null; Nearby.stop(); DropService.join(this, k.ssid, k.pass); show("joining") } } },
-                Choice("Not now")) } }
+        if (Hub.xfers.any { it.state == "go" }) Nearby.quiet()
+        val k = Nearby.knock
+        if (k != null) { Nearby.knock = null; if (Hub.mode == "" || Hub.mode == "catch") { knockBox?.dismiss()
+            val told = k.files > 0
+            Nearby.asking = k
+            knockBox = ask(if (told) "${k.from} wants to drop ${k.files} ${if (k.files == 1) "file" else "files"}" else "${k.from} wants to drop to you",
+                if (told) "${mb(k.bytes)} · no data\n\n• ${k.first}" + (if (k.files > 1) "\n…and ${k.files - 1} more" else "") + tight(k.bytes) else "They're right next to you. No data used. You'll see what it is before anything lands.",
+                Choice(if (!told) "Let's see" else if (k.files == 1) "Catch it" else "Catch them", true) { needPerms { if (wifiOn()) { landedShown = false; errBox?.dismiss(); errBox = null
+                    autoCatch = if (told) k.files to k.bytes else null
+                    Nearby.reply(this, k, true); Nearby.stop(); DropService.join(this, k.ssid, k.pass); show("joining") } } },
+                Choice("Not now") { Nearby.reply(this, k, false) }, cancelable = false) } }
+        else if (Nearby.asking == null) { knockBox?.let { if (it.isShowing) { it.dismiss(); say("They closed that drop.") } }; knockBox = null }
         if (Hub.error.isNotEmpty()) {
             val e = Hub.error; Hub.error = ""
+            val lan = nearLan
+            if (screen == "drop" && lan != null && waiting.isNotEmpty() && Hub.mode == "") { lanSend(lan, waiting); return }     // no network of our own: the Wi-Fi they share will do
             errBox?.dismiss(); errBox = ask(null, e, Choice("OK", true))
-            if (screen != "home" && Hub.mode == "") show("home")
+            if (screen != "home" && Hub.mode == "") show(if (screen == "drop" && waiting.isNotEmpty()) "radar" else "home")
             return
         }
         offers()
-        if (screen == "home") pcCards()
+        if (screen == "radar" || screen == "ready") radarUpdate()
         val d = dyn ?: return
         if (Hub.mode == "" && screen in listOf("drop", "catchhost", "joining", "party", "partyguest") && Hub.status == "") { show("home"); return }
         if (screen == "joining" && Hub.status == "joined") {
             val info = DropService.joinedInfo
             if (info?.optString("mode") == "party") { Hub.status = ""; show("partyguest"); return }
-            if (info?.optString("mode") == "catch" || info?.optJSONArray("files")?.length() == 0) { sendStarted = false; noteMode = false; show("sending"); return }
+            if (info?.optString("mode") == "catch" || info?.optJSONArray("files")?.length() == 0) { noteMode = false; sendStarted = waiting.isNotEmpty(); show("sending")
+                if (sendStarted) DropService.running?.sendNow(waiting); return }       // files picked before the scan: they go now
+            val yes = autoCatch; autoCatch = null; val fs = info?.optJSONArray("files")
+            if (yes != null && fs != null && yes.first == fs.length() && yes.second == (0 until fs.length()).sumOf { fs.getJSONObject(it).optLong("size").coerceAtLeast(0) }) {
+                show("catching"); DropService.running?.catchNow(); return }            // exactly what they said yes to
             show("sheet"); return
         }
         if (screen == "joining" && (Hub.status == "landed" || Hub.status == "partial")) { show("catching"); return }
+        if (finger && d.childCount > 0) { owed = true; return }
         d.removeAllViews()
         val active = Hub.xfers.any { it.state == "go" }
         owo?.carry(active, (Meter.live / (20.0 * 1048576)).toFloat())
@@ -401,9 +476,8 @@ class MainActivity : Activity() {
     private fun hostView(d: LinearLayout) {
         val net = Hub.net
         val catching = screen == "catchhost"
-        if (net == null) { waitView(d, Hub.status.ifBlank { "Opening your drop network…" }); return }
-        nearTo?.let { n -> if (Hub.lanKey == null) { Nearby.offerTo(this, n, net)
-            d.addView(text("Telling ${n.name}… they'll get a \"wants to drop\" message. Or they can scan.", 13.5f, Pal.navy, MED).apply { gravity = Gravity.CENTER; background = round(Pal.paleBlue, 16f); setPadding(dpi(12), dpi(10), dpi(12), dpi(10)) }, lp(-1, -2).apply { topMargin = dpi(8) }) } }
+        if (net == null) { waitView(d, nearTo?.takeIf { !it.old }?.let { "Asking ${it.name}…" } ?: Hub.status.ifBlank { "Opening your drop network…" }); return }
+        nearTo?.let { n -> if (Hub.lanKey == null) { if (!landedShown) Nearby.offerTo(this, n, net, Hub.items); if (nearCard(d, n)) return } }
         val qrCard = card(Pal.white).apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dpi(20), dpi(20), dpi(20), dpi(18)) }
         val first = Perk.on       // Gold Crown: the drop screen becomes a First Class boarding pass
         if (first) {
@@ -439,7 +513,7 @@ class MainActivity : Activity() {
             list.addView(text("${Hub.items.size} ${if (Hub.items.size == 1) "file" else "files"} ready · ${mb(Hub.items.sumOf { it.size.coerceAtLeast(0) })}", 15f, Pal.navy, MED))
             Hub.items.take(4).forEach { list.addView(text("• " + it.name, 13f, Pal.ink2).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
             if (Hub.items.size > 4) list.addView(text("…and ${Hub.items.size - 4} more", 13f, Pal.ink2))
-            list.addView(pill("Add more", Pal.navy, Pal.white) { pick("drop") }, lp(-1, dpi(44)).apply { topMargin = dpi(10); bottomMargin = dpi(8) })
+            if (nearTo == null) list.addView(pill("Add more", Pal.navy, Pal.white) { pick("drop") }, lp(-1, dpi(44)).apply { topMargin = dpi(10); bottomMargin = dpi(8) })
         } else if (xs.isEmpty()) {
             list.addView(text("Nothing yet. When someone sends, you'll be asked first.", 14f, Pal.ink2).apply { setPadding(0, 0, 0, dpi(8)) })
         } else xs.take(30).forEach { list.addView(xRow(it)) }
@@ -627,7 +701,7 @@ class MainActivity : Activity() {
         val st = Hub.status
         val finished = st == "landed" || st == "partial" || st.startsWith("sent:")
         // a victory roll only when something really landed; "said no thanks" or "didn't answer" gets a shrug instead
-        val landed = st == "landed" || st == "partial" || st.startsWith("sent:Landed!") || st.startsWith("sent:Note delivered") || Regex("^sent:[1-9]\\d* of ").containsMatchIn(st)
+        val landed = st == "landed" || (st == "partial" && Hub.xfers.any { it.incoming && it.state == "ok" }) || st.startsWith("sent:Landed!") || st.startsWith("sent:Note delivered") || Regex("^sent:[1-9]\\d* of ").containsMatchIn(st)
         if (finished && !landedShown) { landedShown = true
             if (landed) { owo?.victory()
                 if (incoming && DropService.joinedInfo?.optBoolean("move") == true) owo?.say("Welcome to your new phone ✈")
@@ -635,10 +709,10 @@ class MainActivity : Activity() {
             else owo?.say(if (st.contains("no thanks")) "Fair enough. Next time!" else "Hmm, no landing this time.") }
         val title = when {
             st == "landed" -> "All landed!"
-            st == "partial" -> "Some didn't make it"
+            st == "partial" -> if (Hub.xfers.any { it.full }) "This phone is full. Free some space, then catch again." else if (landed) "Some didn't make it" else "Nothing landed. Stay close and try again."
             st.startsWith("sent:") -> st.removePrefix("sent:")
             incoming -> "Catching from ${Hub.peerName}"
-            else -> st.ifBlank { "Pick what to drop to ${Hub.peerName}" }
+            else -> st.ifBlank { if (waiting.isNotEmpty()) "Getting ready…" else "Pick what to drop to ${Hub.peerName}" }
         }
         d.addView(text(title, 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dpi(12)) })
         if (!incoming && !finished && !sendStarted && Hub.mode == "join" && st.isEmpty()) {   // a phone that lets others send: files or a note
@@ -650,7 +724,7 @@ class MainActivity : Activity() {
         }
         if (noteMode) {
             if (finished) d.addView(pill("Done", Pal.white, Pal.navy) { noteMode = false; Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
-            else d.addView(pill("Stop", Pal.white, Pal.rust) { noteMode = false; DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+            else d.addView(pill("Stop", Pal.white, Pal.rust) { noteMode = false; Lan.cancel(); DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
             return
         }
         if (!finished || landed) d.addView(speedCard(null))   // nothing flew: no speed to show
@@ -668,8 +742,10 @@ class MainActivity : Activity() {
             if (incoming && first != null && appsIn.size < Hub.xfers.count { it.incoming && it.uri != null }) b.addView(pill("Open", Pal.navy, Pal.white) { openLanded(first) }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginEnd = dpi(6) })
             b.addView(pill("Done", Pal.white, Pal.navy) { Hub.reset(); show("home") }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginStart = dpi(6) })
             d.addView(b, lp(-1, -2))
-            if (incoming) d.addView(text("Saved in Pictures, Movies, Music or Download › OWO DROP", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0) })
-        } else d.addView(pill("Stop", Pal.white, Pal.rust) { DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+            if (incoming && landed) d.addView(text("Saved in Pictures, Movies, Music or Download › OWO DROP", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0) })
+            if (!incoming && Hub.left.isNotEmpty()) { val left = Hub.left; val no = st.contains("no thanks")
+                d.addView(pill(if (no) "Pick someone else ›" else if (landed) "Send the missed ones again ›" else "Try again ›", Pal.WHITE, Pal.dropCard) { again(left) }, lp(-1, dpi(52)).apply { topMargin = dpi(10) }) }
+        } else d.addView(pill("Stop", Pal.white, Pal.rust) { Lan.cancel(); DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
     }
 
     private fun waitView(d: LinearLayout, msg: String) {
@@ -687,7 +763,7 @@ class MainActivity : Activity() {
         val moving = Hub.xfers.any { it.state == "go" }
         val party = screen == "party"
         fun go() {
-            Mover.moving = false; nearTo = null; Nearby.endOffer(this)
+            Mover.moving = false; nearTo = null; nearLan = null; Nearby.endOffer(this)
             val saved = Hub.album.count { it.from != "You" }; val name = Hub.partyName
             DropService.stop(this); Hub.reset(); Thumbs.clear(); show("home")
             if (party) say(if (saved > 0) "Party saved! $saved pics from friends are in Pictures › OWO DROP › $name" else "Party over. Thanks for flying OWO DROP.")
@@ -702,44 +778,109 @@ class MainActivity : Activity() {
             "home" -> @Suppress("DEPRECATION") super.onBackPressed()
             "drop", "catchhost", "party" -> stopHost()
             "partyguest" -> ask("Leave the party?", "You keep everything you already got.", Choice("Stay", true), Choice("Leave") { DropService.stop(this); Hub.reset(); show("home") })
-            "catch" -> show("home")
-            else -> if (Hub.xfers.any { it.state == "go" }) moveTaskToBack(true) else { DropService.stop(this); Hub.reset(); show("home") }
+            "catch", "radar", "ready" -> { Mover.moving = false; show("home") }
+            else -> if (Hub.xfers.any { it.state == "go" }) moveTaskToBack(true) else { Lan.cancel(); DropService.stop(this); Hub.reset(); show("home") }
         }
     }
 
-    /** computers running DROP for PC on this Wi-Fi: tap one to send it files */
-    private var nearTo: Nearby.Phone? = null
-    private fun pcCards() {
-        val slot = pcSlot ?: return
-        val pcs = Lan.nearby(); val near = Nearby.list().filter { n -> pcs.none { it.id.take(12) == n.id } }
-        val sig = pcs.joinToString { it.ip + it.name } + "|" + near.joinToString { it.id + it.name } + Nearby.allowed(this)
-        if (sig == pcSeen) return
-        pcSeen = sig; slot.removeAllViews()
-        // PHONES NEARBY (no shared Wi-Fi needed)
-        if (near.isNotEmpty()) slot.addView(card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(10), dpi(6)); background = round(Pal.glass, 26f, Pal.edge, 1f)
-            addView(text("PHONES NEARBY · NO CODE NEEDED", 11f, Pal.ink2, MED).apply { letterSpacing = 0.12f })
-            near.forEach { n -> addView(row().apply {
-                gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(8), 0, dpi(8)); isClickable = true; contentDescription = "Send files to ${n.name}"
-                addView(text("📱", 22f, Pal.navy), lp(dpi(40), -2))
-                addView(col(0, 0, 0, 0).apply { addView(text(n.name, 16f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }); addView(text("Has OWO DROP open · tap to send", 12f, Pal.ink2)) }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(Icon(context, "next", Pal.navy, 18))
-                setOnClickListener { nearTo = n; pick("drop") } }) } }, lp(-1, -2).apply { topMargin = dpi(12) })
-        else if (!Nearby.allowed(this)) slot.addView(text("See nearby phones without scanning a code ›", 13.5f, Pal.rust, MED).apply {
-            gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, 0); isClickable = true
-            setOnClickListener { needPerms { Nearby.start(this@MainActivity); refresh() } } }, lp(-1, -2))
-        if (pcs.isEmpty()) return
-        val card = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(10), dpi(6)); background = round(Pal.glass, 26f, Pal.edge, 1f) }
-        card.addView(text(if (pcs.all { it.kind == "pc" }) "COMPUTERS ON THIS WI-FI" else "DEVICES ON THIS WI-FI", 11f, Pal.ink2, MED).apply { letterSpacing = 0.12f })
-        pcs.forEach { p -> card.addView(row().apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(8), 0, dpi(8)); isClickable = true; contentDescription = "Send files to ${p.name}"
-            addView(text(if (p.kind == "phone") "📱" else "💻", 22f, Pal.navy), lp(dpi(40), -2))
-            addView(col(0, 0, 0, 0).apply { addView(text(p.name, 16f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }); addView(text("Tap to send files", 12f, Pal.ink2)) }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(FrameLayout(context).apply { addView(Icon(context, "pen", Pal.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)); contentDescription = "Send a note to ${p.name}"
-                background = round(Pal.rust, 99f); isClickable = true; setOnClickListener { compose(p.name) { t -> val q = Lan.pcs[p.ip] ?: return@compose say("That computer went quiet. Is DROP still open on it?")
-                    Hub.xfers.clear(); landedShown = false; noteMode = true; show("sending"); Lan.sendNote(this@MainActivity, q, t) } } }, LinearLayout.LayoutParams(dpi(40), dpi(40)).apply { marginEnd = dpi(10) })
-            addView(Icon(context, "next", Pal.navy, 18))
-            setOnClickListener { pick("pc:" + p.ip) } }) }
-        slot.addView(card, lp(-1, -2).apply { topMargin = dpi(12) })
+    private var nearTo: Nearby.Phone? = null; private var nearLan: Lan.Peer? = null     // dropping to this phone (and its address on our Wi-Fi, if we share one)
+
+    // ------------------------------------------------------------------ the radar
+    /** "radar" = this phone drops: tap someone. "ready" = this phone catches: be seen. */
+    private fun radarPage(page: LinearLayout) {
+        val mine = screen == "ready"
+        if (Hub.mode == "") { nearTo = null; nearLan = null; Nearby.endOffer(this); Nearby.start(this); Nearby.kick(this) }
+        aim = null; noteAim = false; if (mine) waiting = emptyList()
+        bar(page, if (mine) "Catch" else "Drop"); strip(page, 74)
+        page.addView(text(if (mine) "You're on the radar" else "Who's catching?", 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER })
+        val sub = text(if (mine) "Friends see you as ${NetUtil.deviceName(this)}" else "", 13.5f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(2), 0, dpi(8)); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        page.addView(sub)
+        if (!mine) { sub.text = if (waiting.isEmpty()) "Tap them, then pick your files" else "Files ready. Tap who gets them"
+            val w = waiting; if (w.isNotEmpty()) Thread { val it = Server(this, {}, {}).describe(w)
+                val t = "${it.size} ${if (it.size == 1) "file" else "files"} ready · ${mb(it.sumOf { f -> f.size.coerceAtLeast(0) })} · tap who gets them"; runOnUiThread { sub.text = t } }.start() }
+        page.addView(RadarView(this) { tapped(it) }.also { radar = it }, lp(-1, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        radarSlot = col(0, 0, 0, 0).also { page.addView(it, lp(-1, -2).apply { topMargin = dpi(10) }) }; radarSig = "-"
+        page.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        val b = row().apply { isBaselineAligned = false }      // big text: a button may need two lines, both keep one height
+        fun half(s: String, l: Boolean, go: () -> Unit) = b.addView(pill(s, Pal.navy, Pal.white, go).apply {
+            minHeight = dpi(52); setPadding(dpi(12), dpi(6), dpi(12), dpi(6)) }, LinearLayout.LayoutParams(0, -1, 1f).apply { if (l) marginEnd = dpi(5) else marginStart = dpi(5) })
+        half(if (mine) "Scan their code" else "Scan a code", true) { scan(!mine) }
+        half(if (mine) "No DROP? My code" else "No DROP? Show code", false) { if (mine) catchHost() else if (waiting.isNotEmpty()) hostCode(waiting) else pick("code") }
+        page.addView(b, lp(-1, -2).apply { topMargin = dpi(14) })
+        radarAt = System.currentTimeMillis(); wifiWas = wifiIsOn()
+        root.post(radarTick)
+    }
+    private fun wifiIsOn() = getSystemService(WifiManager::class.java).isWifiEnabled
+    private val radarTick = object : Runnable { override fun run() {
+        if (screen != "radar" && screen != "ready") return
+        val on = wifiIsOn()
+        if (on && !wifiWas) { Nearby.stop(); Nearby.start(this@MainActivity) }        // Wi-Fi just came on: look again from scratch
+        wifiWas = on
+        Lan.start(this@MainActivity); radarUpdate()
+        if (System.currentTimeMillis() - radarAt > 600_000) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)      // forgotten on a table: let the phone sleep
+        root.postDelayed(this, 2000)
+    } }
+
+    /** draws who is around, or says plainly why nobody is */
+    private fun radarUpdate() {
+        val rv = radar ?: return; val slot = radarSlot ?: return
+        val mine = screen == "ready"; val devs = Dev.all(); val over = rv.show(devs)
+        val locOff = Build.VERSION.SDK_INT < 33 && !getSystemService(android.location.LocationManager::class.java).isLocationEnabled
+        val why = when { !wifiIsOn() -> "wifi"; !Nearby.allowed(this) -> "perm"; locOff -> "loc"; devs.isNotEmpty() -> ""; System.currentTimeMillis() - radarAt > 12_000 -> "long"; else -> "look" }
+        val sig = why + noteAim + devs.any { it.lan != null } + over.joinToString { it.id + it.name }
+        if (sig == radarSig) return
+        radarSig = sig; slot.removeAllViews()
+        fun line(s: String) = slot.addView(text(s, 14f, Pal.navy, MED).apply { gravity = Gravity.CENTER; setPadding(dpi(6), dpi(4), dpi(6), 0) }, lp(-1, -2))
+        fun fix(s: String, b: String, go: () -> Unit) { line(s); slot.addView(pill(b, Pal.WHITE, Pal.dropCard) { go() }, lp(-1, dpi(48)).apply { topMargin = dpi(8) }) }
+        over.forEach { o -> slot.addView(row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(14), dpi(10), dpi(14), dpi(10)); background = round(Pal.glass, 18f, Pal.edge, 1f); isClickable = true; contentDescription = "Drop to ${o.name}"
+            addView(text(if (o.pc) "💻" else "📱", 20f, Pal.navy), lp(dpi(38), -2)); addView(text(o.name, 15f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f)); setOnClickListener { tapped(o) } }, lp(-1, -2).apply { topMargin = dpi(6) }) }
+        when (why) {
+            "wifi" -> fix("Wi-Fi is off, so the radar is blind. Just switch it on: no need to connect to anything.", "Switch Wi-Fi on") { startActivity(Intent(Settings.Panel.ACTION_WIFI)) }
+            "perm" -> fix("OWO DROP needs \"Nearby devices\" to see phones around you. It never uses your location.", "Allow it") { needPerms { Nearby.start(this); radarSig = "-"; radarUpdate() } }
+            "loc" -> fix("This Android version only finds nearby phones while Location is on. OWO DROP never reads where you are.", "Turn Location on") { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            "look" -> line(if (mine) "Ask them to open OWO DROP and tap Drop." else "Looking around… they need OWO DROP open.")
+            "long" -> line(if (mine) "Nobody yet. They open OWO DROP, tap Drop, then tap you. Older versions? Scan their code." else "Nobody yet. Ask them to open OWO DROP and tap Catch. Not showing up? Use a code.")
+            else -> if (mine) line("Ask them to tap Drop, then you. Nothing lands without your yes.")
+        }
+        if (!mine && waiting.isEmpty() && devs.any { it.lan != null }) slot.addView(text(if (noteAim) "Tap who gets the note · cancel" else "✎ Send a note instead", 14f, Pal.rust, MED).apply { gravity = Gravity.CENTER; isClickable = true
+            setPadding(0, dpi(12), 0, dpi(6)); setOnClickListener { noteAim = !noteAim; radarUpdate() } }, lp(-1, -2))
+    }
+    private fun tapped(d: Dev) {
+        if (screen == "ready") return say("To get files from ${d.name}, they tap Drop, then you. To send, go back and tap Drop.")
+        if (noteAim) { val p = d.lan ?: return say("Notes need you both on the same Wi-Fi.")
+            noteAim = false; compose(p.name) { t -> Hub.xfers.clear(); landedShown = false; noteMode = true; show("sending"); Lan.sendNote(this, p, t) }; radarUpdate(); return }
+        if (waiting.isNotEmpty()) sendTo(d, waiting) else { aim = d; pick("dev") }
+    }
+
+    /** dropping straight to a nearby phone: how it is going. True = that is the whole screen (no code needed) */
+    private fun nearCard(d: LinearLayout, n: Nearby.Phone): Boolean {
+        val out = Hub.xfers.filter { !it.incoming }; val ans = Nearby.answer; val files = Hub.items.map { it.uri }
+        if (ans == "no") {
+            d.addView(text("${n.name} said not now.", 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, dpi(4)) })
+            d.addView(text("Your files are still in hand.", 14f, Pal.ink2).apply { gravity = Gravity.CENTER })
+            d.addView(pill("Pick someone else ›", Pal.WHITE, Pal.dropCard) { again(files) }, lp(-1, dpi(54)).apply { topMargin = dpi(18) })
+            d.addView(pill("Done", Pal.navy, Pal.white) { stopHost() }, lp(-1, dpi(52)).apply { topMargin = dpi(10) }); return true }
+        if (out.isNotEmpty()) {
+            val done = out.none { it.state == "go" } && Hub.items.all { f -> out.any { it.name == f.name && it.state == "ok" } }
+            if (done && !landedShown) { landedShown = true; Nearby.endOffer(this); Mover.moving = false; owo?.victory(); TipJar.happy(this); Love.saved(this) }   // landed: stop offering it
+            val short = Hub.items.filter { f -> out.none { it.name == f.name && it.state == "ok" } }.map { it.uri }
+            if (!done && out.none { it.state == "go" } && System.currentTimeMillis() - Hub.brokeAt > Hub.GRACE) {
+                d.addView(text("${files.size - short.size} of ${files.size} landed on ${n.name}.", 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, dpi(4)) })
+                d.addView(text("They stopped it, or moved too far away.", 14f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dpi(12)) })
+                d.addView(card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(6)); out.reversed().take(30).forEach { addView(xRow(it)) } }, lp(-1, -2))
+                d.addView(pill("Try again ›", Pal.WHITE, Pal.dropCard) { again(short) }, lp(-1, dpi(54)).apply { topMargin = dpi(16) })
+                d.addView(pill("Done", Pal.navy, Pal.white) { stopHost() }, lp(-1, dpi(52)).apply { topMargin = dpi(10) }); return true }
+            d.addView(text(if (done) "Landed on ${n.name}!" else "Dropping to ${n.name}", 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, dpi(12)) })
+            d.addView(speedCard(Hub.net))
+            d.addView(card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(6)); out.reversed().take(30).forEach { addView(xRow(it)) } }, lp(-1, -2).apply { topMargin = dpi(12) })
+            d.addView(pill(if (done) "Done" else "Stop dropping", Pal.white, if (done) Pal.navy else Pal.rust) { stopHost() }, lp(-1, dpi(52)).apply { topMargin = dpi(16) }); return true }
+        val slow = System.currentTimeMillis() - Nearby.offeredAt > if (n.old) 45_000 else 25_000      // 1.4.0 only looks around every 25 s
+        d.addView(col(16, 14, 16, 14).apply { background = round(Pal.paleBlue, 20f)
+            addView(text(if (ans == "yes") "${n.name} said yes. Connecting…" else if (slow) "No answer from ${n.name} yet" else "Asking ${n.name}…", 18f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER })
+            addView(text(if (slow && ans == "") "Is OWO DROP still open there? They can also scan this code." else "They tap yes and it flies. Or they scan this code.", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(3), 0, 0) })
+            nearLan?.let { p -> if (slow) addView(pill("Use the Wi-Fi you share instead ›", Pal.navy, Pal.white) { DropService.stop(this@MainActivity); Hub.reset(); Hub.peerName = p.name; nearTo = null; show("sending"); root.postDelayed({ if (screen == "sending") lanSend(p, files) }, 900) }, lp(-1, dpi(46)).apply { topMargin = dpi(10) }) }
+        }, lp(-1, -2).apply { topMargin = dpi(6) })
+        return false
     }
 
     // someone asks to send to this phone
@@ -754,9 +895,9 @@ class MainActivity : Activity() {
             return
         }
         val names = o.files.take(4).joinToString("\n") { "• " + it.first } + if (o.files.size > 4) "\n…and ${o.files.size - 4} more" else ""
-        watchGone(o, ask("${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}", "${mb(o.total)} · no data\n\n$names",
-            Choice("Catch them", true) {
-                if (o.lan && Hub.mode == "") { Hub.xfers.clear(); Hub.peerName = o.from; Hub.status = ""; landedShown = false; show("catching") }   // from a computer: watch it land
+        watchGone(o, ask("${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}", "${mb(o.total)} · no data\n\n$names" + tight(o.total),
+            Choice(if (o.files.size == 1) "Catch it" else "Catch them", true) {
+                if (o.lan && Hub.mode == "") { Hub.xfers.clear(); Hub.peerName = o.from; Hub.status = ""; landedShown = false; Lan.watch(this, o); show("catching") }   // from a computer: watch it land
                 o.state = "yes"; Hub.changed() },
             Choice("No thanks") { o.state = "no"; Hub.changed() }, cancelable = false))
     }
@@ -879,25 +1020,9 @@ class MainActivity : Activity() {
         if (state != null) r.addView(text(sub, 12f, if (state == "ok") Pal.green else if (state == "fail") Pal.rust else Pal.ink2, MED).apply { setPadding(dpi(10), 0, 0, 0) })
         return r
     }
-    /** A little coloured chip saying what kind of file it is */
-    private fun kindOf(mime: String?, name: String): Pair<String, Int> {
-        val m = mime ?: ""; val e = name.substringAfterLast('.', "").lowercase()
-        return when {
-            m.startsWith("image") || e in setOf("jpg", "jpeg", "png", "webp", "heic", "gif") || name.endsWith(" photos") || name.endsWith(" party pics") -> "PIC" to 0xFF3D8BD9.toInt()
-            name.endsWith(" videos") -> "VID" to 0xFFD9541A.toInt()
-            name.endsWith(" songs") -> "MP3" to 0xFF8B5CF6.toInt()
-            m.startsWith("video") || e in setOf("mp4", "mkv", "mov", "3gp", "webm", "avi") -> "VID" to 0xFFD9541A.toInt()
-            m.startsWith("audio") || e in setOf("mp3", "m4a", "aac", "ogg", "wav", "flac", "opus") -> "MP3" to 0xFF8B5CF6.toInt()
-            e == "apk" || m == "application/vnd.android.package-archive" -> "APP" to 0xFF2F9E6A.toInt()
-            e == "zip" || e == "rar" || e == "7z" -> "ZIP" to 0xFFB97E3C.toInt()
-            name.endsWith(" files") -> "ALL" to 0xFF4A6275.toInt()
-            e.isNotEmpty() && e.length <= 4 -> e.uppercase() to 0xFF5B6B8C.toInt()
-            else -> "FILE" to 0xFF5B6B8C.toInt()
-        }
-    }
     private fun xRow(x: Hub.Xfer): View {
         val f = if (x.size > 0) x.done.toFloat() / x.size else if (x.state == "ok") 1f else 0f
-        val sub = when (x.state) { "ok" -> "Landed"; "fail" -> "Missed"; else -> "${(f * 100).toInt()}%" }
+        val sub = when (x.state) { "ok" -> "Landed"; "fail" -> if (x.full) "No space" else "Missed"; else -> "${(f * 100).toInt()}%" }
         return fileRow(x.name, sub, x, f, x.state)
     }
     private fun qr(s: String) = qrCache.getOrPut(s) {

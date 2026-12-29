@@ -5,18 +5,21 @@
 Part of the **OWO** family, alongside [OWO Planner](https://github.com/StarScientist7/owo-planner), [OWO TIK](https://github.com/StarScientist7/owo-tik), [OWO Buzz](https://github.com/StarScientist7/owo-buzz), [OWO Volt](https://github.com/StarScientist7/owo-volt), [OWO Sentinel](https://github.com/StarScientist7/owo-sentinel), and the desktop [OWO Match Centre](https://github.com/StarScientist7/DLS-match-centre).
 
 <p align="center">
-  <img src="docs/screens/home.png" width="40%">&nbsp;&nbsp;<img src="docs/screens/night.png" width="40%">
+  <img src="docs/screens/home.png" width="30%">&nbsp;&nbsp;<img src="docs/screens/radar.png" width="30%">&nbsp;&nbsp;<img src="docs/screens/night.png" width="30%">
 </p>
 
 ## What it does
 
 ### 📦 Drop
-Pick photos, videos, music, documents or whole apps and tap **Drop**. OWO DROP makes a private Wi-Fi network straight from your phone (5 GHz when your phone can) and shows a QR code.
+Tap **Drop** and a radar shows who nearby has OWO DROP open. Tap them, pick photos, videos, music, documents or whole apps, and they fly once the other person says yes. OWO DROP makes a private Wi-Fi network straight from your phone (5 GHz when your phone can).
 
-- **Another phone with OWO DROP:** tap **Catch**, scan the QR, done.
+- **Another phone with OWO DROP:** open it or tap **Catch**, then say yes. Not on the radar? Scan the QR code instead.
 - **iPhone, laptop or any phone without the app:** scan the QR with the camera to join the network, then open the page it shows. Files download in the browser, one by one or all in one zip. They can send files back to you from that same page.
 - Your phone stays on its normal Wi-Fi while dropping, and no mobile data is used.
 - Big files pick up where they stopped if the connection drops.
+
+### 🕘 History
+Everything you sent and caught, by person and day. Search it, open it, or tick files to drop them again. It stays on your phone.
 
 ### 🎉 Party Drop
 Everyone at the party, wedding or trip throws their pictures into **one shared album**, at full quality and with no internet. Guests join with the app or just a browser, see everyone's pictures as they land, and tap **Get all** to take the whole album home. The host gets every picture in `Pictures/OWO DROP/<party name>`.
@@ -41,7 +44,7 @@ The two devices talk directly over a **Wi-Fi Direct** network that OWO DROP crea
 ## Install
 
 1. Download the APK from **[Releases](../../releases)**. Android 10+.
-2. Open OWO DROP and allow **Nearby devices** (or Location on Android 10–12; Android needs it to make Wi-Fi networks, OWO DROP never reads your location), **Camera** (to scan QR codes) and **Notifications**.
+2. Open OWO DROP and allow **Nearby devices** (or Location on Android 10–12; Android needs it to make Wi-Fi networks, OWO DROP never reads your location), **Camera** (to scan QR codes) and **Notifications**. The first time you pick photos, videos or music it asks to see those too, so the picker works offline.
 
 ## Build
 

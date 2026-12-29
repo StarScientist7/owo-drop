@@ -37,13 +37,23 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         val s = ServerSocket(port, 50, InetAddress.getByName(ip)).apply { reuseAddress = true }
         sock = s
         thread(name = "drop-server") {
-            while (!s.isClosed) { val k = try { s.accept() } catch (_: Exception) { break }; thread { try { handle(k) } catch (_: Exception) {} finally { try { k.close() } catch (_: Exception) {} } } }
+            while (!s.isClosed) { val k = try { s.accept() } catch (_: Exception) { break }; thread { lines += k; try { handle(k) } catch (_: Exception) {} finally { lines -= k; hang(k) } } }
         }
     }
-    fun stop() { try { sock?.close() } catch (_: Exception) {}; sock = null }
+    fun stop() { try { sock?.close() } catch (_: Exception) {}; sock = null; val l = lines.toList(); thread { l.forEach { hang(it) } } }
+    /** every open connection: hung up when the drop closes, so nobody waits on a dead line */
+    private val lines = java.util.concurrent.CopyOnWriteArrayList<Socket>()
+    private fun hang(k: Socket) { try { k.close() } catch (_: Exception) {} }
+    /** a file on its way to another OWO DROP, and when it last moved */
+    private class Live(val k: Socket, val x: Hub.Xfer) { var done = -1L; var at = 0L }
+    private val live = java.util.concurrent.CopyOnWriteArrayList<Live>()
+    /** once a second: nothing moved for 15 s = that phone left without a word. (Browsers are left alone: they wait while a person picks a folder) */
+    fun sweep() { val now = System.currentTimeMillis()
+        live.forEach { l -> if (l.x.done != l.done) { l.done = l.x.done; l.at = now } else if (now - l.at > 15_000) { live -= l; thread { hang(l.k) } } } }
 
     fun describe(uris: List<android.net.Uri>): List<Hub.Item> = describe0(uris).map { i -> Hub.paths[i.uri]?.let { Hub.Item(i.uri, it, i.size, i.mime) } ?: i }
     private fun describe0(uris: List<android.net.Uri>): List<Hub.Item> = uris.map { u ->
+        Hub.known[u]?.let { return@map it }
         Hub.named[u]?.let { (n, m) -> return@map Hub.Item(u, n, u.path?.let { java.io.File(it).length() } ?: -1L, m) }   // a shared app's part
         var name = "file"; var size = -1L
         if (u.scheme == "file") u.path?.let { java.io.File(it) }?.let { name = it.name; size = it.length() }
@@ -91,7 +101,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
             return when {
                 method == "GET" && path == "/api/info" -> text(out, 200, "application/json", JSONObject().put("app", "owo-drop").put("v", 1).put("kind", "phone").put("name", NetUtil.deviceName(c)).put("mode", "inbox").toString())
                 method == "POST" && path == "/api/offer" -> offer(out, inp, hdr, from)
-                method == "GET" && path.startsWith("/api/offer/") -> { val o = Hub.offers[path.removePrefix("/api/offer/")]; o?.seen = System.currentTimeMillis(); text(out, if (o == null) 404 else 200, "application/json", JSONObject().put("state", o?.state ?: "gone").toString()) }
+                method == "GET" && path.startsWith("/api/offer/") -> { val o = Hub.offers[path.removePrefix("/api/offer/")]; o?.seen = System.currentTimeMillis(); text(out, if (o == null) 404 else 200, "application/json", JSONObject().put("full", o?.full == true).put("state", o?.state ?: "gone").toString()) }
                 method == "PUT" && path.startsWith("/up/") -> upload(out, inp, path.removePrefix("/up/"), hdr)
                 else -> text(out, 404, "text/plain", "not here")
             }
@@ -100,7 +110,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         when {
             method == "GET" && path == "/" -> text(out, 200, "text/html; charset=utf-8", Page.html, cookie)
             method == "GET" && path == "/api/info" -> text(out, 200, "application/json", info().toString())
-            method == "GET" && path.startsWith("/f/") -> file(out, Hub.items.getOrNull(path.removePrefix("/f/").toIntOrNull() ?: -1), hdr["range"], who)
+            method == "GET" && path.startsWith("/f/") -> file(out, Hub.items.getOrNull(path.removePrefix("/f/").toIntOrNull() ?: -1), hdr["range"], who, k.takeIf { hdr["user-agent"]?.startsWith("OWO-DROP") == true })
             method == "GET" && path.startsWith("/t/") -> thumb(out, Hub.items.getOrNull(path.removePrefix("/t/").toIntOrNull() ?: -1))
             method == "GET" && path.startsWith("/a/") -> file(out, pic(path.removePrefix("/a/")), hdr["range"], who)
             method == "GET" && path.startsWith("/at/") -> thumb(out, pic(path.removePrefix("/at/")))
@@ -113,7 +123,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
             method == "GET" && path.startsWith("/api/offer/") -> {
                 val o = Hub.offers[path.removePrefix("/api/offer/")] ?: return text(out, 404, "application/json", "{\"state\":\"gone\"}")
                 o.seen = System.currentTimeMillis()
-                text(out, 200, "application/json", JSONObject().put("state", o.state).toString())
+                text(out, 200, "application/json", JSONObject().put("state", o.state).put("full", o.full).toString())
             }
             method == "PUT" && path.startsWith("/up/") -> upload(out, inp, path.removePrefix("/up/"), hdr)
             else -> text(out, 404, "text/plain", "not here")
@@ -144,7 +154,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
                 Hub.album.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("size", it.size).put("mime", it.mime).put("from", if (it.from == "You") host else it.from)) } })
         } }
 
-    private fun file(out: OutputStream, item: Hub.Item?, range: String?, who: String) {
+    private fun file(out: OutputStream, item: Hub.Item?, range: String?, who: String, k: Socket? = null) {
         val f = item ?: return text(out, 404, "text/plain", "gone")
         val rm = range?.let { Regex("bytes=(\\d+)-(\\d*)").find(it) }
         val from = rm?.groupValues?.get(1)?.toLongOrNull() ?: 0L
@@ -162,14 +172,17 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
             head.append("Connection: close\r\n\r\n")
             out.write(head.toString().toByteArray())
             val x = Hub.Xfer(f.name, size, who, false).also { x -> x.done = from; Hub.xfers += x; Hub.changed() }
-            try { pump(fin, out, x, if (size >= 0) last - from + 1 else Long.MAX_VALUE); out.flush(); x.state = "ok" } catch (e: Exception) { x.state = "fail"; throw e }
-            finally { Stats.moved(c, x.done - from); Hub.changed() }   // what we send counts as data saved too
+            val l = k?.let { Live(it, x) }?.also { live += it }
+            try { pump(fin, out, x, if (size >= 0) last - from + 1 else Long.MAX_VALUE); out.flush(); x.state = "ok"; Hub.broke()
+                if (Hub.mode == "drop" && (size < 0 || last == size - 1)) Shelf.sent(c, f, who) }        // the last piece went: the whole file is theirs catch (e: Exception) { x.state = "fail"; Hub.broke(); throw e }
+            finally { if (l != null) live -= l; Stats.moved(c, x.done - from); Hub.changed() }   // what we send counts as data saved too
         }
     }
 
-    private fun pump(fin: InputStream, out: OutputStream, x: Hub.Xfer?, limit: Long = Long.MAX_VALUE): Long {
+    private fun pump(fin: InputStream, out: OutputStream, x: Hub.Xfer?, limit: Long = Long.MAX_VALUE, halt: () -> Boolean = { false }): Long {
         val buf = ByteArray(256 * 1024); var n = 0L
         while (n < limit) {
+            if (halt()) break
             val r = fin.read(buf, 0, minOf(buf.size.toLong(), limit - n).toInt()); if (r < 0) break
             out.write(buf, 0, r); n += r
             if (x != null) { x.done += r; Hub.changed() }
@@ -199,6 +212,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
                 z.closeEntry()
             }
             z.finish(); out.flush(); x.state = "ok"
+            if (Hub.mode == "drop") list.forEach { Shelf.sent(c, it, who) }
         } catch (e: Exception) { x.state = "fail" } finally { Stats.moved(c, x.done); Hub.changed() }
     }
 
@@ -239,13 +253,16 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         val len = hdr["content-length"]?.toLongOrNull() ?: return text(out, 411, "text/plain", "length needed")
         if (hdr["expect"]?.equals("100-continue", true) == true) { out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); out.flush() }
         val x = Hub.Xfer(name, if (size >= 0) size else len, o.from, true).also { Hub.xfers += it; Hub.changed() }
+        try { receive(out, inp, o, x, name, len) } finally { synchronized(o) { o.ended++ }; Hub.changed() }      // counted however it ends
+    }
+    private fun receive(out: OutputStream, inp: InputStream, o: Hub.Offer, x: Hub.Xfer, name: String, len: Long) {
         val party = Hub.mode == "party" && !inbox
+        if (!Saver.fits(c, len)) { x.full = true; o.full = true; x.state = "fail"; return text(out, 507, "text/plain", "no space") }
         val (u, os, mime) = try { Saver.split(name, if (party) "OWO DROP/" + Saver.clean(Hub.partyName.ifBlank { "Party" }) else "OWO DROP").let { (dir, base) -> Saver.open(c, base, null, dir) } } catch (e: Exception) { x.state = "fail"; Hub.changed(); return text(out, 507, "text/plain", "storage said no") }
         x.mime = mime
-        val n = try { os.use { pump(inp, it, x, len) } } catch (_: Exception) { -1L }
+        val n = try { os.use { pump(inp, it, x, len) { o.state != "yes" } } } catch (_: Exception) { -1L }
         if (n == len) { Saver.finish(c, u); x.uri = u; x.mime = mime; x.state = "ok"; Shelf.add(c, x); if (party) Hub.addPic(name, n, mime, o.from, u) else onLanded(x); text(out, 200, "text/plain", "ok") }
-        else { Saver.drop(c, u); x.state = "fail"; try { text(out, 500, "text/plain", "short") } catch (_: Exception) {} }
-        Hub.changed()
+        else { Saver.drop(c, u); x.full = o.state == "yes" && !Saver.fits(c, len); if (x.full) o.full = true; x.state = "fail"; try { text(out, 500, "text/plain", "short") } catch (_: Exception) {} }
     }
 
     private fun text(out: OutputStream, code: Int, type: String, body: String, extra: String = "") {

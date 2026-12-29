@@ -10,7 +10,7 @@ import java.io.File
 /** Starts before anything else in the app, so a crash anywhere (screen, alarm, service) is caught. */
 class OwoApp : Application() {
     override fun onCreate() {
-        super.onCreate(); Crash.install(this)
+        super.onCreate(); Crash.install(this); Thread { Gallery.shelf(this).deleteRecursively() }.apply { start() }.join(1500)     // last time's fetched photos
         Leftover.close(this)   // a drop network the last run left open (app killed) closes now
         // Fredoka (SIL OFL) for the wordmark and big titles
         try { DISPLAY = android.graphics.Typeface.Builder(assets, "fonts/fredoka.ttf").setFontVariationSettings("'wght' 650").build() } catch (_: Exception) {}

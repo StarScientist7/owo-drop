@@ -58,6 +58,11 @@ fun Activity.openSheet(): Pair<Dialog, LinearLayout> {
     }
     return dlg to box
 }
+/** full-screen lists on Android 15+ (edge to edge): keep the last row and the Drop button clear of the nav bar */
+fun View.clearNav() { if (android.os.Build.VERSION.SDK_INT < 35) return
+    val pb0 = paddingBottom
+    setOnApplyWindowInsetsListener { v, ins -> v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, pb0 + ins.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom); ins }
+}
 /** the big round buttons of the sheets */
 fun Context.sheetBtn(t: String, main: Boolean = false, go: () -> Unit) = label(t, 16f, if (main) Pal.white else Pal.navy, HEAD).apply {
     gravity = Gravity.CENTER; setPadding(dpi(18), dpi(15), dpi(18), dpi(15))
@@ -225,15 +230,13 @@ object Kit {
             val n = Love.brought(a)
             body(a, box, if (n > 0) "Your invite code: $code · you've brought $n friend${if (n == 1) "" else "s"} 🏆" else "Your invite code: $code. Friends type it once and you get the credit 🏆", 14f, Pal.navy)
         }
-        box.addView(LinearLayout(a).apply { gravity = android.view.Gravity.CENTER
-            for ((t, art, need) in listOf(Triple("Silver Pin", R.drawable.keepsake_pin, 5), Triple("Gold Crown", R.drawable.keepsake_crown, 20))) { val got = Love.friends(a) >= need
-                addView(android.widget.ImageView(a).apply { setImageResource(art); alpha = if (got) 1f else 0.35f; if (!got) colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) }) }, LinearLayout.LayoutParams(a.dpi(30), a.dpi(30)).apply { marginStart = a.dpi(8) })
-                addView(a.label(t, 14f, Pal.navy).apply { alpha = if (got) 1f else 0.35f; setPadding(a.dpi(6), 0, a.dpi(8), 0) }) }
-        }, lin(MATCH, WRAP).apply { topMargin = a.dpi(12) })
-        box.addView(a.label(Love.ladderLine(a), 13.5f, Pal.rust).apply { gravity = android.view.Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = a.dpi(6) })
+        val f = Love.friends(a)
+        box.addView(PinBar(a, f), lin(MATCH, WRAP).apply { topMargin = a.dpi(10) })
+        box.addView(a.label(Love.ladderLine(a), 14f, Pal.rust, HEAD).apply { gravity = android.view.Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = a.dpi(6) })
+        (if (f == 0) "OWO is fuelled up. One friend and he takes off." else if (f == 4 || f == 19) "One friend away. OWO is already practising his bow." else null)?.let { box.addView(a.label(it, 13f, Pal.ink2).apply { gravity = android.view.Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = a.dpi(2) }) }
         if (Love.canThankFriend(a)) box.addView(a.label("Got a friend's code? Type it here ›", 14.5f, Pal.rust).apply { gravity = android.view.Gravity.CENTER; setPadding(0, a.dpi(12), 0, a.dpi(2)); setOnClickListener { dlg.dismiss(); inviteAsk(a) } }, lin(MATCH, WRAP))
         btn(a, box, "Send the app itself", true, 18) { dlg.dismiss(); if (!ShareApp.sendApk(a)) ShareApp.send(a) }
-        body(a, box, "Or the OWO DROP way: open Drop zone and your friend taps \"Get app for Android\" on the page. No data at all.", 13.5f)
+        body(a, box, "Or with no data at all: tap Drop, then \"No DROP? Show code\", and pick any file. Your friend scans it and taps \"Get app\" on the page.", 13.5f)
         box.addView(a.quiet("Send a link instead") { dlg.dismiss(); ShareApp.send(a) }, lin(MATCH, WRAP))
         box.addView(a.quiet("Not now") { dlg.dismiss() }, lin(MATCH, WRAP))
         dlg.show()
@@ -363,7 +366,7 @@ object Kit {
     fun backup(a: Activity) {
         val (dlg, box) = a.openSheet()
         head(a, box, "Back up & restore")
-        body(a, box, "One small file with ${Backup.WHAT}. Your files themselves stay in your gallery and Downloads.", 14f)
+        body(a, box, "One small file with ${Backup.WHAT}. Your files stay in your gallery and Downloads, and the History list stays on this phone.", 14f)
         btn(a, box, "Back up now", true, 18) { dlg.dismiss()
             try { a.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, Backup.fileName()), REQ_BACKUP) }
             catch (_: Exception) { toast(a, "This phone has no file picker") } }
