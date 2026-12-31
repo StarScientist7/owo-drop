@@ -19,6 +19,7 @@ class Mover(private val a: Activity, private val pickPhotos: () -> Unit, private
     private val extra = LinkedHashMap<Uri, String>()       // photos/videos/documents added through Android's pickers
     private var appList: List<AppKit.App>? = null; private var songs: List<Pair<Uri, Long>>? = null
     private val dlg = android.app.Dialog(a, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen)
+    fun close() = dlg.dismiss()
     private lateinit var box: LinearLayout
     private fun dpi(v: Int) = a.dpi(v)
     private fun text(s: String, sp: Float, color: Int, tf: android.graphics.Typeface? = null) = TextView(a).apply { text = s; textSize = sp; setTextColor(color); typeface = tf ?: MED }

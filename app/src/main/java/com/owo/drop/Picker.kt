@@ -116,6 +116,8 @@ class Picker(private val a: Activity, private val onClose: () -> Unit = {}, priv
 
     /** Back or ✕ with a full basket: one slip shouldn't empty it */
     private var warned = 0L
+    /** files came in from another app: this choosing is over */
+    fun close() = dlg.dismiss()
     private fun leave() { val now = System.currentTimeMillis()
         if (basket.isEmpty() && counting == 0 || now - warned < 3_000) dlg.dismiss()
         else { warned = now; android.widget.Toast.makeText(a, if (basket.isEmpty()) "Still counting. Once more to leave" else "${basket.size} picked. Once more to leave them behind", android.widget.Toast.LENGTH_SHORT).show() } }
@@ -341,23 +343,25 @@ class Picker(private val a: Activity, private val onClose: () -> Unit = {}, priv
         private val u = text("", 12.5f, Pal.ink2).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         private val tick = text("", 18f, Pal.rust, HEAD).apply { gravity = Gravity.CENTER }
         private val words = LinearLayout(a).apply { orientation = VERTICAL; addView(t); addView(u) }
+        private val sign = View(a).apply { visibility = GONE; background = kindOf("audio/", "").let { (k, t) -> FileTile.Sign(a, k, t) } }      // a song without a cover
         private var on = false; private var song: Uri? = null; private var art: android.graphics.Bitmap? = null
         init { gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(12), dpi(10), dpi(12), dpi(10)); clipToOutline = true
-            addView(words, LayoutParams(0, -2, 1f)); addView(tick, LayoutParams(dpi(26), dpi(26))) }
+            addView(sign, LayoutParams(dpi(46), dpi(46)).apply { topMargin = -dpi(4); bottomMargin = -dpi(4); marginStart = -dpi(4); marginEnd = dpi(10) }); addView(words, LayoutParams(0, -2, 1f)); addView(tick, LayoutParams(dpi(26), dpi(26))) }
         fun set(title: String, sub: String, on: Boolean) { t.text = title; u.text = sub; this.on = on; tick.text = if (on) "✓" else ""
             contentDescription = "$title, $sub" + if (on) ", picked" else ""; dress(false) }
         /** STAR's idea (2026-12-29): the song's cover is the tile's background, faint at the words and full at the far right */
         fun cover(uri: Uri) {
             if (song != uri) { song = uri; art = covers.get(uri) }
-            dress(false); if (art != null || uri in bare) return
+            if (uri in bare) art = FileTile.glow("audio/", "", dpi(150), dpi(58)); dress(false); if (art != null || uri in bare) return
             io.execute { if (song != uri || dlg.window == null) return@execute
                 val b = covers.get(uri) ?: bake(uri)
                 if (b == null) bare += uri else covers.put(uri, b)
-                if (b != null) a.runOnUiThread { if (song == uri) { art = b; dress(true) } } }
+                a.runOnUiThread { if (song == uri) { art = b ?: FileTile.glow("audio/", "", dpi(150), dpi(58)); dress(true) } } }
         }
         private fun dress(fresh: Boolean) {
             val fill = a.round(if (on) Pal.palePeach else Pal.white, 16f, 0, 0f); val line = a.round(Color.TRANSPARENT, 16f, if (on) Pal.rust else Pal.edge, if (on) 1.5f else 1f)
             val pic = art?.let { android.graphics.drawable.BitmapDrawable(resources, it).apply { gravity = Gravity.END or Gravity.FILL_VERTICAL } }
+            sign.visibility = if (song != null && song in bare) VISIBLE else GONE
             background = android.graphics.drawable.LayerDrawable(listOfNotNull(fill, pic, line).toTypedArray())
             if (fresh && pic != null) android.animation.ObjectAnimator.ofInt(pic, "alpha", 0, 255).setDuration(220).start()
             words.setPadding(0, 0, if (pic != null) dpi(92) else 0, 0)             // long titles stop before the picture is strong
@@ -366,14 +370,7 @@ class Picker(private val a: Activity, private val onClose: () -> Unit = {}, priv
     }
     /** the right 62 % of a tile, cut from the cover and already faded, so drawing it while scrolling costs nothing */
     private fun bake(uri: Uri): android.graphics.Bitmap? = try {
-        val src = a.contentResolver.loadThumbnail(uri, android.util.Size(512, 512), null).let { if (it.config == android.graphics.Bitmap.Config.HARDWARE) it.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else it }
-        val w = ((page.width.takeIf { it > 0 } ?: resources().widthPixels) * 0.62f).toInt(); val h = dpi(58)
-        val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(out)
-        val k = maxOf(w / src.width.toFloat(), h / src.height.toFloat()); val sw = w / k; val sh = h / k
-        val top = (src.height - sh) * 0.4f                                         // faces and titles sit a little above the middle
-        c.drawBitmap(src, android.graphics.Rect(((src.width - sw) / 2).toInt(), top.toInt(), ((src.width + sw) / 2).toInt(), (top + sh).toInt()), android.graphics.Rect(0, 0, w, h), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-        val fade = android.graphics.LinearGradient(0f, 0f, w.toFloat(), 0f, intArrayOf(0x00000000, 0x26000000, 0x73000000, 0xE6000000.toInt(), 0xFF000000.toInt()), floatArrayOf(0f, 0.25f, 0.5f, 0.8f, 1f), android.graphics.Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), android.graphics.Paint().apply { shader = fade; xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN) }); out
+        FileTile.fade(a.contentResolver.loadThumbnail(uri, android.util.Size(512, 512), null), ((page.width.takeIf { it > 0 } ?: resources().widthPixels) * 0.62f).toInt(), dpi(58))
     } catch (_: Exception) { null }
     private fun resources() = a.resources.displayMetrics
 

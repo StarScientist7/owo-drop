@@ -13,6 +13,7 @@ Part of the **OWO** family, alongside [OWO Planner](https://github.com/StarScien
 ### 📦 Drop
 Tap **Drop** and a radar shows who nearby has OWO DROP open. Tap them, pick photos, videos, music, documents or whole apps, and they fly once the other person says yes. OWO DROP makes a private Wi-Fi network straight from your phone (5 GHz when your phone can).
 
+- **From any app:** select files in your gallery, WhatsApp or Files, tap **Share**, then **OWO DROP**. You land on the radar with them in hand. Links and text go as a note. Whatever doesn't land waits on the home screen for up to a day, until you drop it or tap ✕.
 - **Another phone with OWO DROP:** open it or tap **Catch**, then say yes. Not on the radar? Scan the QR code instead.
 - **iPhone, laptop or any phone without the app:** scan the QR with the camera to join the network, then open the page it shows. Files download in the browser, one by one or all in one zip. They can send files back to you from that same page.
 - Your phone stays on its normal Wi-Fi while dropping, and no mobile data is used.
@@ -39,7 +40,7 @@ A little pilot in goggles and a red scarf flies around the sky on the home scree
 
 ## Why it's fast and private
 
-The two devices talk directly over a **Wi-Fi Direct** network that OWO DROP creates, protected with a WPA2 password carried in the QR code. Files never go through the internet or any server, and the sharing page only answers on that private network. On 5 GHz, a phone-to-laptop test moved a 500 MB file in about 25 seconds (~20 MB/s).
+The two devices talk directly over a **Wi-Fi Direct** network that OWO DROP creates, protected with a WPA2 password. Tap a friend on the radar and that password is random, and only their phone gets it. Joining by code uses an easy one you can say out loud (owo-drop plus your phone's name), so DROP asks you **Let them in?** before anyone sees even a file name. Files never go through the internet or any server, and the sharing page only answers on that private network. On 5 GHz, a phone-to-laptop test moved a 500 MB file in about 25 seconds (~20 MB/s).
 
 ## Install
 

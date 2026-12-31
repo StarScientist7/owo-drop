@@ -22,7 +22,7 @@ object Lan {
     class Peer(val name: String, val ip: String, val port: Int, val kind: String, val id: String = "") { @Volatile var seen = System.currentTimeMillis() }
     /** computers seen on this Wi-Fi in the last few seconds: ip -> peer */
     val pcs = ConcurrentHashMap<String, Peer>()
-    fun nearby() = pcs.values.filter { System.currentTimeMillis() - it.seen < 12_000 }.sortedBy { it.name.lowercase() }
+    fun nearby() = pcs.values.filter { System.currentTimeMillis() - it.seen < 12_000 }.sortedBy { if (it.ip.startsWith("192.168.49.")) 1 else 0 }.distinctBy { it.id.ifEmpty { it.ip } }.sortedBy { it.name.lowercase() }      // a computer on the fast lane is heard twice
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var sock: DatagramSocket? = null
@@ -67,7 +67,7 @@ object Lan {
         pcs.clear(); told.clear(); Hub.changed()
     }
 
-    private fun me(c: Context) = JSONObject().put("owo", "drop").put("v", 1).put("kind", "phone").put("id", Trust.myId(c)).put("name", NetUtil.deviceName(c)).put("port", PORT).put("caps", org.json.JSONArray().put("text")).put("near", JSONObject(Nearby.record(c) as Map<*, *>)).toString().toByteArray()
+    private fun me(c: Context) = JSONObject().put("owo", "drop").put("v", 1).put("kind", "phone").put("id", Trust.myId(c)).put("name", NetUtil.deviceName(c)).put("port", PORT).put("caps", org.json.JSONArray().put("text").put("more").apply { if (Hop.able(c)) put("hop") }).put("near", JSONObject(Nearby.record(c) as Map<*, *>)).toString().toByteArray()
 
     /** say hello right now: a drop for a phone on this Wi-Fi, or an answer to one, shouldn't wait for the next hello */
     fun shout(c: Context) { val s = sock ?: return; val app = c.applicationContext; thread { repeat(3) { try { hello(app, s, null); Thread.sleep(250) } catch (_: Exception) {} } } }
@@ -99,7 +99,7 @@ object Lan {
     private fun expire() { val n = pcs.size; pcs.values.removeIf { System.currentTimeMillis() - it.seen > 12_000 }; if (pcs.size != n) Hub.changed() }
 
     /** a file from a computer landed in this phone's inbox */
-    private fun landed(c: Context, x: Hub.Xfer) {
+    internal fun landed(c: Context, x: Hub.Xfer) {
         Stats.moved(c, x.done)
         Stats.addLanded(c, x.name, x.peer, x.done, 0)
     }
@@ -109,7 +109,7 @@ object Lan {
         thread(name = "lan-watch") { try { var quiet = 0; var last = -1
             while (!o.over && o.ended < o.files.size) { Thread.sleep(500)
                 if (o.ended != last || Hub.xfers.any { it.incoming && it.state == "go" }) { quiet = 0; last = o.ended } else if (++quiet > 24) break }      // 12 s of nothing
-            if (!o.over) { o.over = true
+            if (synchronized(o) { val was = o.over; o.over = true; !was }) {
                 Hub.status = if (o.ended >= o.files.size && Hub.xfers.none { it.incoming && it.state == "fail" }) "landed" else "partial"; Hub.changed() } } finally { watching.decrementAndGet() } }
     }
     private val watching = java.util.concurrent.atomic.AtomicInteger()
@@ -127,7 +127,10 @@ object Lan {
         }
     }
 
-    private class Job { @Volatile var stop = false; @Volatile var items: List<Hub.Item> = emptyList() }
+    private class Job { @Volatile var stop = false; @Volatile var out: Catcher.Out? = null; val items get() = out?.items ?: emptyList() }
+    /** files are on their way to someone and more can join them */
+    fun growing() = job?.out?.open == true
+    val out get() = job?.out
     @Volatile private var job: Job? = null
     /** Stop was tapped: really stop sending */
     fun cancel() { Hub.halt(); job?.stop = true; job = null }
@@ -142,11 +145,11 @@ object Lan {
         cancel(); val me = Job(); job = me; WifiDrop.start(c)
         Hub.peerName = to.name; Hub.status = ""; Hub.left = emptyList(); Hub.changed()
         thread {
-            val items = Server(c, {}, {}).describe(uris); me.items = items
-            val msg = try { Catcher.send(c, null, items, to.name, base = "http://${to.ip}:${to.port}", trustPc = if (to.kind == "pc") to.id else "") { me.stop } } catch (_: Exception) { "That didn't go through. Is DROP still open on ${to.name}?" }
+            val out = Catcher.Out(Server(c, {}, {}).describe(uris)); me.out = out
+            val msg = try { Catcher.send(c, null, out, to.name, base = "http://${to.ip}:${to.port}", trustPc = if (to.kind == "pc") to.id else "", hop = to.kind == "pc" && to.id.isNotEmpty()) { me.stop } } catch (_: Exception) { "That didn't go through. Is DROP still open on ${to.name}?" }
             if (me.stop) return@thread                 // stopped by hand: the screen has already moved on
             Stats.moved(c, Hub.xfers.filter { !it.incoming && it.state == "ok" }.sumOf { it.done })
-            Hub.left = Hub.missed(items); Hub.status = "sent:$msg"; job = null; Hub.changed()
+            Hub.left = Hub.missed(out.items); Hub.status = "sent:$msg"; job = null; Hub.changed()
         }
     }
 }

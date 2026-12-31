@@ -58,7 +58,7 @@ object Shelf {
     /** a caught file finished landing */
     fun add(c: android.content.Context, x: Hub.Xfer) { val u = x.uri ?: return; put(c, Item(u, x.name, x.size, x.mime, x.peer.ifBlank { "Someone" }, System.currentTimeMillis())) }
     /** a file I dropped arrived in full */
-    fun sent(c: android.content.Context, i: Hub.Item, to: String) = put(c, Item(i.uri, i.name, i.size, i.mime, to.ifBlank { "Someone" }, System.currentTimeMillis(), true))
+    fun sent(c: android.content.Context, i: Hub.Item, to: String) { Hand.landed(c, i.uri); put(c, Item(i.uri, i.name, i.size, i.mime, to.ifBlank { "Someone" }, System.currentTimeMillis(), true)) }
     /** forgets the list. The files themselves stay where they are */
     fun clear(c: android.content.Context) { val app = c.applicationContext; synchronized(this) { mem = emptyList() }; pen.execute { f(app).delete() }; Stats.forget(app) }
     fun kind(i: Item) = when {
@@ -82,6 +82,7 @@ object Shelf {
 }
 
 /** A little coloured chip saying what kind of file it is */
+private const val PEACH = 0xFFCB6E4B.toInt()      // DROP's own sunset, for everything else. Same colours in index.html (TINT)
 fun kindOf(mime: String?, name: String): Pair<String, Int> {
     val m = mime ?: ""; val e = name.substringAfterLast('.', "").lowercase()
     return when {
@@ -92,20 +93,26 @@ fun kindOf(mime: String?, name: String): Pair<String, Int> {
         m.startsWith("audio") || e in setOf("mp3", "m4a", "aac", "ogg", "wav", "flac", "opus") -> "MP3" to 0xFF8B5CF6.toInt()
         e == "apk" || m == "application/vnd.android.package-archive" -> "APP" to 0xFF2F9E6A.toInt()
         e == "zip" || e == "rar" || e == "7z" -> "ZIP" to 0xFFB97E3C.toInt()
-        name.endsWith(" files") -> "ALL" to 0xFF4A6275.toInt()
-        e.isNotEmpty() && e.length <= 4 -> e.uppercase() to 0xFF5B6B8C.toInt()
-        else -> "FILE" to 0xFF5B6B8C.toInt()
+        name.endsWith(" files") -> "ALL" to PEACH
+        e.isNotEmpty() && e.length <= 4 -> e.uppercase() to when (e) {      // the colours people know from their office apps
+            "pdf" -> 0xFFD0383B.toInt()
+            "doc", "docx", "odt", "rtf", "txt", "md" -> 0xFF2456A6.toInt()
+            "xls", "xlsx", "ods", "csv" -> 0xFF1E7F4F.toInt()
+            "ppt", "pptx", "odp" -> 0xFFC77700.toInt()
+            else -> PEACH }
+        else -> "FILE" to PEACH
     }
 }
 
 class ShelfView(private val a: Activity, private val install: (List<Hub.Xfer>) -> Unit, private val passOn: (List<Uri>) -> Unit, private val askClear: (() -> Unit) -> Unit, private val onClose: () -> Unit, private val openFolder: () -> Unit) {
     companion object {
-        private val minis = object : android.util.LruCache<Uri, android.graphics.Bitmap>(8 shl 20) { override fun sizeOf(k: Uri, v: android.graphics.Bitmap) = v.byteCount }
+        private val minis = object : android.util.LruCache<Uri, android.graphics.Bitmap>(16 shl 20) { override fun sizeOf(k: Uri, v: android.graphics.Bitmap) = v.byteCount }
         private val io = Executors.newFixedThreadPool(2) { r -> Thread(r, "history-pics").apply { priority = Thread.MIN_PRIORITY } }
     }
     private class Group(val from: String, val out: Boolean, val day: Long, val t: Long) { var n = 0; var bytes = 0L }
     private class Line(val i: Shelf.Item, val parts: MutableList<Shelf.Item>)
     private val dlg = android.app.Dialog(a, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen)
+    fun close() = dlg.dismiss()
     private var items: List<Shelf.Item>? = null
     private var way = "All"; private var tab = "All"; private var q = ""
     private val ticked = LinkedHashSet<Uri>()
@@ -208,17 +215,17 @@ class ShelfView(private val a: Activity, private val install: (List<Hub.Xfer>) -
             who.text = "${if (g.out) "To" else "From"} ${g.from} · ${dayName(g.day, g.t)}"; sum.text = "${g.n} ${if (g.n == 1) "file" else "files"} · ${mb(g.bytes)}" }
     }
     private inner class Card : LinearLayout(a) {
-        private val img = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; background = a.round(Pal.paleBlue, 12f) }
-        private val badge = text("", 11f, Pal.WHITE, HEAD).apply { gravity = Gravity.CENTER; letterSpacing = 0.04f }
+        private var art: android.graphics.Bitmap? = null           // its picture, already faded for the tile
+        private val badge = View(a)
         private val name = text("", 15f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }; private val sub = text("", 12f, Pal.ink2)
         private val inst = text("Install", 13.5f, Pal.WHITE, HEAD).apply { background = a.round(Pal.dropCard, 99f); setPadding(dpi(14), dpi(7), dpi(14), dpi(7)) }
         private val tick = text("", 14f, Pal.WHITE, HEAD).apply { gravity = Gravity.CENTER }
-        private val box = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; background = a.round(Pal.white, 18f, Pal.edge, 1f); setPadding(dpi(10), 0, 0, 0) }
+        private val box = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; background = a.round(Pal.white, 18f, Pal.edge, 1f); setPadding(dpi(10), 0, 0, 0); clipToOutline = true }
         private var line: Line? = null
         private lateinit var hit: View
         init {
             setPadding(0, 0, 0, dpi(6)); addView(box, LayoutParams(-1, -2))
-            box.addView(FrameLayout(a).apply { addView(badge, FrameLayout.LayoutParams(-1, -1)); addView(img, FrameLayout.LayoutParams(-1, -1)) }, LayoutParams(dpi(46), dpi(46)).apply { topMargin = dpi(8); bottomMargin = dpi(8) })
+            box.addView(FrameLayout(a).apply { addView(badge, FrameLayout.LayoutParams(-1, -1)) }, LayoutParams(dpi(46), dpi(46)).apply { topMargin = dpi(7); bottomMargin = dpi(7) })
             box.addView(LinearLayout(a).apply { orientation = VERTICAL; setPadding(dpi(12), 0, dpi(6), 0); addView(name); addView(sub) }, LayoutParams(0, -2, 1f))
             box.addView(inst); box.addView(FrameLayout(a).apply { addView(tick, FrameLayout.LayoutParams(dpi(24), dpi(24), Gravity.CENTER)); setOnClickListener { flip() } }.also { hit = it }, LayoutParams(dpi(54), -1))        // the whole right end of the card ticks: a near miss must not open the file
             inst.setOnClickListener { open() }; box.setOnClickListener { open() }
@@ -226,21 +233,21 @@ class ShelfView(private val a: Activity, private val install: (List<Hub.Xfer>) -
         fun set(l: Line) {
             val same = line?.i?.uri == l.i.uri && line?.parts?.size == l.parts.size; line = l; val i = l.i; val k = Shelf.kind(i); val title = Shelf.short(i)
             name.text = title; box.contentDescription = "Open $title"; inst.visibility = if (k == "Apps" && !i.out && state[i.uri] != false) VISIBLE else GONE
-            val (b, tint) = kindOf(i.mime, i.name); badge.text = b; badge.background = a.round(tint, 12f)
-            if (!same) { img.setImageBitmap(null); img.visibility = GONE }
-            marks(); val seen = k == "Photos" || k == "Videos" || k == "Music"
+            val (b, tint) = kindOf(i.mime, i.name); badge.background = FileTile.Sign(a, b, tint)
+            val seen = k == "Photos" || k == "Videos" || k == "Music"
             val hitPic = if (seen) minis.get(i.uri) else null
-            if (hitPic != null) { img.setImageBitmap(hitPic); img.visibility = VISIBLE }
+            art = hitPic ?: if (same) art else null; marks()
             if (state.containsKey(i.uri) && (hitPic != null || !seen || state[i.uri] == false || same)) return
             io.execute { if (line !== l || !dlg.isShowing) return@execute                              // already scrolled past
                 val ok = state.getOrPut(i.uri) { try { a.contentResolver.openFileDescriptor(i.uri, "r")!!.close(); true } catch (_: Exception) { false } }
-                val pic = if (ok && seen) (minis.get(i.uri) ?: Thumbs.local(a, i.uri, i.mime, 160)?.also { minis.put(i.uri, it) }) else null
-                a.runOnUiThread { if (line === l) { if (pic != null) { img.setImageBitmap(pic); img.visibility = VISIBLE }; marks(); if (!ok) inst.visibility = GONE } } }
+                val pic = if (ok && seen) (minis.get(i.uri) ?: Thumbs.local(a, i.uri, i.mime, 320)?.let { FileTile.fade(it, dpi(176), dpi(60)) }?.also { minis.put(i.uri, it) }) else null
+                a.runOnUiThread { if (line === l) { if (pic != null) art = pic; marks(); if (!ok) inst.visibility = GONE } } }
         }
         private fun marks() { val l = line ?: return; val gone = state[l.i.uri] == false; val on = l.parts.all { it.uri in ticked }
             sub.text = mb(l.parts.sumOf { it.size }) + (if (l.parts.size > 1) " · ${l.parts.size} parts" else "") + if (gone) (if (l.i.out) " · can't open it from here" else " · no longer on this phone") else ""
+            box.background = FileTile.dress(a, art ?: FileTile.glow(l.i.mime, l.i.name, dpi(176), dpi(60)), Pal.white, Pal.edge, 18f)
             alpha = if (gone) 0.55f else 1f; hit.visibility = if (gone) INVISIBLE else VISIBLE
-            tick.text = if (on) "✓" else ""; tick.background = if (on) a.round(Pal.RUST, 99f) else a.round(Color.TRANSPARENT, 99f, Pal.ink2, 1.5f); hit.contentDescription = (if (on) "Untick " else "Tick ") + name.text }
+            tick.text = if (on) "✓" else ""; tick.background = if (on) a.round(Pal.RUST, 99f) else if (art != null) a.round(0x4014324A, 99f, Pal.WHITE, 1.8f) else a.round(Color.TRANSPARENT, 99f, Pal.ink2, 1.5f); hit.contentDescription = (if (on) "Untick " else "Tick ") + name.text }
         private fun flip() { val l = line ?: return; if (l.parts.all { it.uri in ticked }) l.parts.forEach { ticked.remove(it.uri) } else l.parts.forEach { ticked.add(it.uri) }; ad.notifyDataSetChanged(); barText() }
         private fun open() { val l = line ?: return; val i = l.i
             if (state[i.uri] == false) { toast(if (i.out) "Android only lent DROP this one for the drop, or it's been deleted. Look in your Gallery or Files." else "This one was deleted or moved after it landed."); return }

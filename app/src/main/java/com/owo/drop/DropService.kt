@@ -22,8 +22,8 @@ class DropService : Service() {
         const val HOST = "host"; const val JOIN = "join"; const val STOP = "stop"
         @Volatile var running: DropService? = null
         // the mode is set right away, so the screen never sees "nothing running" before the service starts
-        fun host(c: Context, mode: String) { Hub.mode = mode; Nearby.letGo(); if (Hub.net == null) Hub.status = "Opening your drop network…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(HOST).putExtra("mode", mode)) }
-        fun join(c: Context, ssid: String, pass: String) { Hub.mode = "join"; Nearby.letGo(); Hub.status = "Joining the drop…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(JOIN).putExtra("ssid", ssid).putExtra("pass", pass)) }
+        fun host(c: Context, mode: String) { Hub.mode = mode; Nearby.letGo(); if (Hub.net == null) Hub.status = "Opening your drop network…"; Hand.start(c, Intent(c, DropService::class.java).setAction(HOST).putExtra("mode", mode)) }
+        fun join(c: Context, ssid: String, pass: String) { Hub.mode = "join"; Nearby.letGo(); Hub.status = "Joining the drop…"; Hand.start(c, Intent(c, DropService::class.java).setAction(JOIN).putExtra("ssid", ssid).putExtra("pass", pass)) }
         fun stop(c: Context) { c.startService(Intent(c, DropService::class.java).setAction(STOP)) }
         /** set by the screen: what to do with a joined drop (catch its files, or send ours) */
         @Volatile var joinedInfo: JSONObject? = null
@@ -34,6 +34,7 @@ class DropService : Service() {
     private var server: Server? = null
     private var join: Join? = null
     private var wake: PowerManager.WakeLock? = null
+    private var radio: Radio? = null
     @Volatile private var stopping = false
     private val tick = object : Runnable { override fun run() { notifyNow(); server?.sweep(); main.postDelayed(this, 1000) } }
 
@@ -55,6 +56,7 @@ class DropService : Service() {
             STOP -> { end(); return START_NOT_STICKY }
         }
         if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "owodrop:xfer").apply { acquire(3 * 60 * 60 * 1000L) }
+        if (radio == null) radio = Radio(this)
         main.removeCallbacks(tick); main.post(tick)
         return START_NOT_STICKY
     }
@@ -67,7 +69,8 @@ class DropService : Service() {
         h.start { net, err ->
             if (net == null) { Hub.error = err ?: "Couldn't open the drop network."; Hub.status = ""; Hub.changed(); end(keepError = true); return@start }
             try {
-                server = Server(this, ::offered, ::landed).apply { start(net.ip) }
+                Hub.closeDoor()
+                server = Server(this, ::offered, ::landed, onGuest = if (net.guarded) ::knocked else null).apply { start(net.ip) }
                 Hub.net = net
                 if (BuildConfig.DEBUG) android.util.Log.i("OwoDrop", "net ${net.ssid} | ${net.pass} | ${net.freq} | ${net.url}")
                 Hub.status = when (mode) { "catch" -> "Ready. Waiting for someone to send."; "party" -> "Party's on!"; else -> "Ready to drop." }
@@ -103,11 +106,17 @@ class DropService : Service() {
             if (!ok) { Hub.error = why ?: "Couldn't join the drop."; Hub.status = ""; Hub.changed(); end(keepError = true); return@go }
             Thread {
                 try {
-                    val info = Catcher.info(this, j.network)
+                    // no answer for a moment: their phone is asking "Let them in?"
+                    main.postDelayed({ if (join === j && joinedInfo == null && Hub.status == "Joining the drop…") { Hub.status = "Almost in! They tap \"Let them in\" on their phone…"; Hub.changed() } }, 1500)
+                    var got: JSONObject? = null; val t0 = System.currentTimeMillis()
+                    while (got == null && join === j && System.currentTimeMillis() - t0 < 120_000) got = Catcher.info(this, j.network)
+                    if (join !== j) return@Thread
+                    val info = got ?: throw IllegalStateException("no answer")
                     joinedInfo = info; Hub.peerName = info.optString("name", "Someone")
                     if (info.optString("mode") == "party") { Hub.partyName = info.optString("party"); partyGot.clear(); startPartyPoll() }
                     Hub.status = "joined"; Hub.changed()            // the screen now shows "Catch them?" or the send picker
-                } catch (e: Exception) { Hub.error = "Joined, but the drop didn't answer. Scan again."; Hub.changed(); main.post { end(keepError = true) } }
+                } catch (e: Exception) { if (join !== j) return@Thread
+                    Hub.error = if (e is Catcher.NotNow) "They said not now." else "Joined, but the drop didn't answer. Scan again."; Hub.changed(); main.post { end(keepError = true) } }
             }.start()
         }
     }
@@ -118,7 +127,7 @@ class DropService : Service() {
     private fun startPartyPoll() {
         Thread {
             while (join != null && !stopping) {
-                try { val i = Catcher.info(this, join?.network); if (i.optString("mode") == "party") { joinedInfo = i; Hub.partyName = i.optString("party"); Hub.changed() } else break } catch (_: Exception) {}
+                try { val i = Catcher.info(this, join?.network, inside = true); if (i == null) continue; if (i.optString("mode") == "party") { joinedInfo = i; Hub.partyName = i.optString("party"); Hub.changed() } else break } catch (_: Exception) {}
                 Thread.sleep(3000)
             }
         }.start()
@@ -158,23 +167,31 @@ class DropService : Service() {
         Hub.status = "Catching from ${Hub.peerName}"; Hub.changed()
         Thread {
             val t0 = System.currentTimeMillis()
-            val n = Catcher.catchAll(this, join?.network, files, Hub.peerName) { stopping }
+            var all = files; var at = 0; var n = 0
+            while (true) {
+                n += Catcher.catchAll(this, join?.network, all, Hub.peerName, info.optInt("lanes", 1).coerceIn(1, Lanes.N), at) { stopping }; at = all.length()
+                // did they add some meanwhile? Same drop, same yes
+                val now = if (stopping) null else try { Catcher.info(this, join?.network, inside = true)?.optJSONArray("files") } catch (_: Exception) { null }
+                if (now == null || now.length() <= at) break
+                all = now
+            }
             val bytes = Hub.xfers.filter { it.state == "ok" }.sumOf { it.done }
-            if (n > 0) Stats.landed(this, label(files.length(), files.optJSONObject(0)?.optString("name") ?: "files", files.optJSONObject(0)?.optString("mime") ?: ""), Hub.peerName, bytes, (System.currentTimeMillis() - t0) / 1000)
-            Hub.status = if (n == files.length()) "landed" else "partial"; Hub.changed()
+            if (n > 0) Stats.landed(this, label(all.length(), all.optJSONObject(0)?.optString("name") ?: "files", all.optJSONObject(0)?.optString("mime") ?: ""), Hub.peerName, bytes, (System.currentTimeMillis() - t0) / 1000)
+            Hub.status = if (n == all.length()) "landed" else "partial"; Hub.changed()
             main.post { leaveJoin() }
         }.start()
     }
 
+    @Volatile var out: Catcher.Out? = null; private set
     /** the screen picked files to send to a phone in "Let someone send to me" */
     fun sendNow(uris: List<Uri>) {
         Thread {
-            val items = Server(this, {}, {}).describe(uris)
-            val msg = try { Catcher.send(this, join?.network, items, Hub.peerName) { stopping } } catch (e: Exception) { "That didn't go through. Stay close and try again." }
+            val o = Catcher.Out(Server(this, {}, {}).describe(uris)); out = o
+            val msg = try { Catcher.send(this, join?.network, o, Hub.peerName) { stopping } } catch (e: Exception) { "That didn't go through. Stay close and try again." }
             if (stopping) return@Thread
             val bytes = Hub.xfers.filter { it.state == "ok" }.sumOf { it.done }
             Stats.moved(this, bytes)
-            Hub.left = Hub.missed(items); Hub.status = "sent:$msg"; Hub.changed()
+            Hub.left = Hub.missed(o.items); Hub.status = "sent:$msg"; Hub.changed()
             main.post { leaveJoin() }
         }.start()
     }
@@ -202,6 +219,15 @@ class DropService : Service() {
         }
     }
 
+    /** a device joined and wants to look inside: the screen asks "Let them in?"; if DROP isn't in front, a notification says so */
+    private fun knocked(g: Hub.Guest) {
+        Hub.changed()
+        if (Lan.shown) return
+        val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        getSystemService(NotificationManager::class.java).notify(5, Notification.Builder(this, "offer").setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Let ${g.who} in?").setContentText("Tap to answer. They're waiting.").setContentIntent(open).setAutoCancel(true).setTimeoutAfter(120_000).build())
+    }
+
     private var landedRun: Runnable? = null
     private fun landed(x: Hub.Xfer) {
         Stats.moved(this, x.done)
@@ -223,7 +249,7 @@ class DropService : Service() {
         lastSum = sum; lastT = now
         val active = Hub.xfers.filter { it.state == "go" }
         val text = when {
-            active.isNotEmpty() -> "${active.size} moving · ${Meter.rate(Meter.now())}"
+            active.isNotEmpty() -> "${active.size} moving · ${Meter.rate(Meter.now())}" + Meter.left().let { if (it.isEmpty()) "" else " · $it" }
             Hub.mode == "drop" -> "Your drop is open: ${Hub.items.size} ${if (Hub.items.size == 1) "file" else "files"}"
             Hub.mode == "catch" -> "Waiting for someone to send"
             Hub.mode == "party" -> "Party Drop: ${Hub.album.size} pics · ${Hub.friendsIn()} friends in"
@@ -251,10 +277,10 @@ class DropService : Service() {
         main.postDelayed({ h?.stop(); j?.leave() }, 300)          // the goodbye travels first, then the network goes
         Hub.net = null; Hub.lanKey = null
         val err = Hub.error; val st = Hub.status
-        if (!keepError) { Hub.items = emptyList(); Hub.offers.clear() }
+        if (!keepError) { Hub.items = emptyList(); Hub.offers.clear() }; Hub.closeDoor()
         Hub.mode = ""; Hub.error = err; Hub.status = if (st == "landed" || st == "partial" || st.startsWith("sent:")) st else ""
         Hub.changed()
-        try { wake?.release() } catch (_: Exception) {}; wake = null
+        try { wake?.release() } catch (_: Exception) {}; wake = null; radio?.off(); radio = null
         stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
     }
 

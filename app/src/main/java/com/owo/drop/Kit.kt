@@ -38,6 +38,8 @@ fun Context.label(text: CharSequence, sp: Float, color: Int = Pal.navy, tf: Type
 /** small heading in a sheet */
 fun Context.caps(text: String, color: Int = Pal.ink2) = label(text, 13f, color, HEAD)
 
+/** the sheet that is up, unless it is a question somebody is waiting on */
+var lastSheet: java.lang.ref.WeakReference<Dialog>? = null
 /** bottom sheet: white card rising from the bottom, a little grab handle */
 fun Activity.openSheet(): Pair<Dialog, LinearLayout> {
     val dlg = Dialog(this)
@@ -56,6 +58,7 @@ fun Activity.openSheet(): Pair<Dialog, LinearLayout> {
             decorView.setOnApplyWindowInsetsListener { v, ins -> t0.setPadding(t0.paddingLeft, t0.paddingTop, t0.paddingRight, pb0 + ins.getInsets(android.view.WindowInsets.Type.navigationBars() or android.view.WindowInsets.Type.ime()).bottom); v.onApplyWindowInsets(ins) } }
         setWindowAnimations(android.R.style.Animation_InputMethod); setDimAmount(0.5f)
     }
+    lastSheet = java.lang.ref.WeakReference(dlg)
     return dlg to box
 }
 /** full-screen lists on Android 15+ (edge to edge): keep the last row and the Drop button clear of the nav bar */
@@ -68,6 +71,16 @@ fun Context.sheetBtn(t: String, main: Boolean = false, go: () -> Unit) = label(t
     gravity = Gravity.CENTER; setPadding(dpi(18), dpi(15), dpi(18), dpi(15))
     background = ripple(if (main) shape(Pal.navy, dp(99f)) else shape(Pal.paleBlue, dp(99f)), dp(99f)); isClickable = true
     setOnClickListener { go() }
+}
+/** the Windows copy this phone can hand to a laptop: ready, on its way, or tap to get it. Keeps itself up to date while shown. */
+fun Context.pcLine(size: Float) = label("", size, Pal.rust, HEAD).apply {
+    fun show() { val (t, tap) = PcKit.line(context); if (text.toString() != t) { text = t; isClickable = tap; setTextColor(if (tap) Pal.rust else Pal.navy) } }
+    val tick = object : Runnable { override fun run() { show(); postDelayed(this, 500) } }
+    setOnClickListener { if (PcKit.line(context).second) { PcKit.refresh(context, asked = true); show() } }
+    show()
+    addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) { post(tick) }
+        override fun onViewDetachedFromWindow(v: View) { removeCallbacks(tick) } })
 }
 fun Context.quiet(t: String, go: () -> Unit) = label(t, 15f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { go() } }
 
@@ -114,7 +127,7 @@ object Kit {
         a.sheetBtn(t, main, go).also { box.addView(it, lin(MATCH, WRAP).apply { topMargin = a.dpi(top) }) }
 
     // ---------------------------------------------------------------- About
-    fun about(a: Activity, onTour: () -> Unit, onUpdate: () -> Unit, onShare: () -> Unit, onLook: () -> Unit = {}) {
+    fun about(a: Activity, onTour: () -> Unit, onUpdate: () -> Unit, onShare: () -> Unit, onLook: () -> Unit = {}, onPasses: () -> Unit = {}) {
         val (dlg, box) = a.openSheet()
         head(a, box, "OWO DROP")
         box.addView(a.label("Version ${Updater.current(a)}", 13f, Pal.rust, HEAD), lin(WRAP, WRAP).apply { topMargin = a.dpi(2) })
@@ -127,6 +140,11 @@ object Kit {
             if (k == "Source") r.setOnClickListener { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/StarScientist7/$REPO"))) } catch (_: Exception) {} }
             box.addView(r, lin(MATCH, WRAP))
         }
+        // for a laptop with no app and no internet: is the Windows copy on this phone yet?
+        box.addView(View(a).apply { setBackgroundColor(Pal.track) }, lin(MATCH, a.dpi(1)))
+        box.addView(LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL
+            addView(a.label("For PC", 13f, Pal.ink2, HEAD), lin(a.dpi(78), WRAP))
+            addView(a.pcLine(13.5f).apply { setPadding(0, a.dpi(11), 0, a.dpi(11)) }, lin(0, WRAP, 1f)) }, lin(MATCH, WRAP))
         // the sky: follow the phone, or always day / always night
         box.addView(View(a).apply { setBackgroundColor(Pal.track) }, lin(MATCH, a.dpi(1)))
         val skyRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(10), 0, a.dpi(4)) }
@@ -152,7 +170,7 @@ object Kit {
         saveRow.addView(a.label("📁 ${Saver.where(a)}", 13.5f, Pal.navy).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }, lin(0, WRAP, 1f))
         if (Saver.tree(a) != null) saveRow.addView(a.label("Reset", 13f, Pal.rust, HEAD).apply { setPadding(a.dpi(10), a.dpi(6), 0, a.dpi(6)); isClickable = true
             contentDescription = "Back to Download, OWO DROP"
-            setOnClickListener { Saver.setTree(a, null); dlg.dismiss(); about(a, onTour, onUpdate, onShare, onLook) } })
+            setOnClickListener { Saver.setTree(a, null); dlg.dismiss(); about(a, onTour, onUpdate, onShare, onLook, onPasses) } })
         else saveRow.addView(a.label("Change ›", 13f, Pal.rust, HEAD), lin(WRAP, WRAP))
         box.addView(saveRow, lin(MATCH, WRAP))
         val galRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(4), 0, a.dpi(6)) }
@@ -162,6 +180,11 @@ object Kit {
             trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.rust and 0x66FFFFFF, Pal.track))
             setOnCheckedChangeListener { _, on -> Saver.setGallery(a, on) } }, lin(WRAP, WRAP))
         box.addView(galRow, lin(MATCH, WRAP))
+        box.addView(LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(8), 0, a.dpi(8)); isClickable = true; contentDescription = "Devices you always let in"
+            val n = Trust.passes(a).size
+            addView(a.label("Let in", 13f, Pal.ink2, HEAD), lin(a.dpi(78), WRAP))
+            addView(a.label(if (n == 0) "OWO asks you every time" else "$n ${if (n == 1) "device" else "devices"} without asking", 13.5f, Pal.navy), lin(0, WRAP, 1f))
+            addView(a.label("See ›", 13f, Pal.rust, HEAD)); setOnClickListener { dlg.dismiss(); onPasses() } }, lin(MATCH, WRAP))
         btn(a, box, "Support & feedback ♥", true, 16) { dlg.dismiss(); support(a) }
         box.addView(Love.shareRow(a, { t, s, c -> a.label(t, s, c) }, Pal.navy, Pal.ink2, Pal.rust, Pal.track, ask = { off -> countsOff(a, off) }))
         val tools = LinearLayout(a)

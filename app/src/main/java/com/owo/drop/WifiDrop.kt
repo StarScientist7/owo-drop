@@ -21,10 +21,11 @@ class WifiDrop : Service() {
         private const val STOP = "stop"
         private const val NOTE = 4
         /** called while the app is on screen; if Android ever says no, the drop still runs as long as the app stays open */
-        fun start(c: Context) { try { c.startForegroundService(Intent(c, WifiDrop::class.java)) } catch (_: Exception) {} }
+        fun start(c: Context) { try { Hand.start(c, Intent(c, WifiDrop::class.java)) } catch (_: Exception) {} }
     }
     private val main = Handler(Looper.getMainLooper())
     private var wake: PowerManager.WakeLock? = null
+    private var radio: Radio? = null
     private val tick = object : Runnable { override fun run() {
         if (!Lan.busy()) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return }
         getSystemService(NotificationManager::class.java).notify(NOTE, build()); main.postDelayed(this, 1000) } }
@@ -35,6 +36,7 @@ class WifiDrop : Service() {
         startForeground(NOTE, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (i?.action == STOP) Lan.stopByHand()
         if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "owodrop:wifi").apply { acquire(3 * 60 * 60 * 1000L) }
+        if (radio == null) radio = Radio(this)
         main.removeCallbacks(tick); main.post(tick)
         return START_NOT_STICKY
     }
@@ -43,9 +45,9 @@ class WifiDrop : Service() {
         val stop = PendingIntent.getService(this, 4, Intent(this, WifiDrop::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val n = Hub.xfers.count { it.state == "go" }
         return Notification.Builder(this, "drop").setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("OWO DROP")
-            .setContentText(if (n > 0) "$n moving · ${Meter.rate(Meter.now())}" else Hub.status.takeIf { !it.startsWith("sent:") && it.length > 9 } ?: "Working…")
+            .setContentText(if (n > 0) "$n moving · ${Meter.rate(Meter.now())}" + Meter.left().let { if (it.isEmpty()) "" else " · $it" } else Hub.status.takeIf { !it.startsWith("sent:") && it.length > 9 } ?: "Working…")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build()).build()
     }
-    override fun onDestroy() { main.removeCallbacks(tick); try { wake?.release() } catch (_: Exception) {}; wake = null; super.onDestroy() }
+    override fun onDestroy() { main.removeCallbacks(tick); try { wake?.release() } catch (_: Exception) {}; wake = null; radio?.off(); radio = null; super.onDestroy() }
 }

@@ -102,6 +102,15 @@ class Pilot(c: Context) : View(c) {
         val cs = intArrayOf(Pal.orange, Pal.sky, 0xFFE5484D.toInt(), 0xFFFFD166.toInt())
         for (b in 0 until 3) postDelayed({ burst(x + (Random.nextFloat() - 0.5f) * 80 * u, y - 30 * u - Random.nextFloat() * 20 * u, cs[Random.nextInt(cs.size)]) }, b * 260L)
     }
+    /** the flight itself: from the phone on the left to the one on the right, and he is as far as the files are. part < 0 = no flight */
+    fun route(part: Float, from: String = "", to: String = "", pic: android.graphics.Bitmap? = null, stuck: Boolean = false) {
+        if (part >= 0 && (way < 0 || part < way - 0.3f)) seen = part; way = part.coerceAtMost(1f); wayFrom = from; wayTo = to; wayPic = pic; wayStuck = stuck }
+    private var way = -1f; private var seen = 0f; private var wayFrom = ""; private var wayTo = ""; private var wayPic: android.graphics.Bitmap? = null; private var wayStuck = false
+    /** a point of the arc, f = 0..1 */
+    private fun wayX(st: RectF, f: Float) = st.left + 24 * u + (st.width() - 48 * u) * f
+    private fun wayY(st: RectF, f: Float) = st.top + st.height() * 0.66f - sin(f * PIf) * st.height() * 0.38f
+    /** his face, for the file tiles */
+    fun face(cv: Canvas, cx: Float, cy: Float, r: Float) { t = 1f; cv.save(); cv.translate(cx, cy); cv.scale(r / 6.6f, r / 6.6f); drawHead(cv, 0f, 0f, 6.6f, false); cv.restore() }
     fun say(s: String) { if (s.isNotBlank()) { speech = s; speechT = 0f } }
 
     // ------------------------------------------------------------------ the clock
@@ -132,6 +141,8 @@ class Pilot(c: Context) : View(c) {
 
     private fun step(dt: Float, st: RectF) {
         modeT += dt
+        if (way >= 0) seen += (way - seen) * minOf(1f, dt * 1.6f)
+        if (mode == "cruise" && carrying && way >= 0) { mode = "route"; modeT = 0f; roll = -1f } else if (mode == "route" && (!carrying || way < 0)) toCruise()
         if (dt > 0) {
             var w = a - prevA; while (w > PIf) w -= 2 * PIf; while (w < -PIf) w += 2 * PIf
             val want = if (mode == "cruise" || mode == "banner" || mode == "path" || mode == "drag") (w / dt / 2.2f).coerceIn(-1f, 1f) * face else 0f
@@ -146,6 +157,13 @@ class Pilot(c: Context) : View(c) {
         z += (zTo - z) * minOf(1f, dt * 1.2f)
         spin += dt * (if (mode == "out" || mode == "nap") 4f else 22f + 30f * (sp / (78 * u)).coerceIn(0f, 1.4f))
         when (mode) {
+            "route" -> {      // swaying a little where the files are; going round and round while nothing moves
+                val f = 0.07f + seen * 0.86f; val gx = wayX(st, f) + (if (wayStuck) cos(t * 1.7f) * 30 * u else sin(t * 0.8f) * 7 * u); val gy = wayY(st, f) - 12 * u + (if (wayStuck) sin(t * 1.7f) * 15 * u else sin(t * 1.3f) * 4 * u)
+                val ox = x; val oy = y; val g = minOf(1f, dt * (if (wayStuck) 4f else 2.2f)); x += (gx - x) * g; y += (gy - y) * g
+                if (dt > 0) { val v = hypot(x - ox, y - oy) / dt; sp += (maxOf(v, 60 * u) - sp) * minOf(1f, dt * 3f)
+                    val far = hypot(gx - x, gy - y) > 14 * u
+                    a = turnTo(a, if (wayStuck || far) atan2(y - oy, x - ox) else -cos(f * PIf) * 0.22f + sin(t * 1.3f) * 0.06f, 3.2f * dt); face = if (cos(a) >= 0) 1f else -1f }
+            }
             "cruise", "banner" -> {
                 throttleIn -= dt
                 if (throttleIn <= 0) { throttleIn = 4f + Random.nextFloat() * 5f; throttleTo = listOf(0.42f, 0.42f, 0.65f, 0.65f, 1f).random() }
@@ -220,7 +238,7 @@ class Pilot(c: Context) : View(c) {
         if (roll >= 0) { roll += dt / 0.9f; if (roll >= 1f) roll = -1f }
         if (!lockFace && mode != "land" && mode != "out" && mode != "nap") { val cx = cos(a); if (abs(cx) > 0.05f) face = if (cx > 0) 1f else -1f }
         // trail
-        if (mode == "cruise" || mode == "banner" || mode == "takeoff" || mode == "loop") {
+        if (mode == "cruise" || mode == "banner" || mode == "takeoff" || mode == "loop" || mode == "route") {
             puffEvery -= dt
             if (puffEvery <= 0) {
                 puffEvery = if (carrying) 0.03f else if (sp < 45 * u) 0.18f else 0.09f
@@ -358,6 +376,7 @@ class Pilot(c: Context) : View(c) {
     private fun drawWorld(cv: Canvas) {
         for (pf in puffs) { p.style = Paint.Style.FILL; p.color = pf.color; p.alpha = ((1 - pf.age / pf.life) * (pf.color ushr 24)).toInt().coerceIn(0, 255); cv.drawCircle(pf.x, pf.y, pf.r * (1 + pf.age * pf.grow), p) }
         p.alpha = 255
+        if (way >= 0) drawWay(cv, stage())
         if (mode == "nap") drawCloud(cv, napCloud.first, napCloud.second)
         crate?.let { drawCrate(cv, it) }
         if (mode == "banner") drawBanner(cv)
@@ -374,11 +393,15 @@ class Pilot(c: Context) : View(c) {
         cv.restore()
         if (behind) clouds.forEach { drawCloud(cv, it.first, it.second, it.third) }
         if (mode == "out") drawWalker(cv, x + 32 * u * k, y + 10 * u * k)
-        if (carrying && mode == "cruise") {
+        if (carrying && (mode == "cruise" || mode == "route")) {
             val sw = sin(t * 3f) * 4 * u
             p.style = Paint.Style.STROKE; p.strokeWidth = 1.2f * u; p.color = Pal.NAVY
             cv.drawLine(x, y + 8 * u, x + sw, y + 20 * u, p)
-            drawCrate(cv, RectF(x + sw - 7 * u, y + 20 * u, x + sw + 7 * u, y + 32 * u), chute = false)
+            val pic = wayPic?.takeIf { mode == "route" }
+            if (pic == null) drawCrate(cv, RectF(x + sw - 7 * u, y + 20 * u, x + sw + 7 * u, y + 32 * u), chute = false)
+            else { val b = RectF(x + sw - 17 * u, y + 20 * u, x + sw + 17 * u, y + 46 * u); p.style = Paint.Style.FILL; p.color = Pal.WHITE; cv.drawRoundRect(b, 4 * u, 4 * u, p)      // what is flying right now, like a photo on a string
+                b.inset(2 * u, 2 * u); val s = minOf(pic.width / b.width(), pic.height / b.height()); val pw = b.width() * s; val ph = b.height() * s
+                cv.drawBitmap(pic, android.graphics.Rect(((pic.width - pw) / 2).toInt(), ((pic.height - ph) / 2).toInt(), ((pic.width + pw) / 2).toInt(), ((pic.height + ph) / 2).toInt()), b, photo) }
         }
         for (b in bits) {
             tp.color = b.color; tp.alpha = ((1 - b.age / b.life) * 255).toInt().coerceIn(0, 255)
@@ -389,6 +412,19 @@ class Pilot(c: Context) : View(c) {
         if (speechT >= 0) bubble(cv, speech, if (mode == "out") x + 32 * u else x, y - 26 * u, 255)
     }
 
+    private val photo = Paint(Paint.FILTER_BITMAP_FLAG)
+    /** two phones and the dotted way between them. The dots behind him are lit, and the catching phone fills up */
+    private fun drawWay(cv: Canvas, st: RectF) {
+        val n = 30; p.style = Paint.Style.FILL
+        for (i in 1 until n) { val f = i / n.toFloat(); if (f < 0.07f || f > 0.93f) continue
+            val on = f <= 0.07f + seen * 0.86f; p.color = if (on) Pal.orange else Pal.navy; p.alpha = if (on) 255 else 70; cv.drawCircle(wayX(st, f), wayY(st, f), (if (on) 2.3f else 1.7f) * u, p) }
+        p.alpha = 255; tp.textSize = 11.5f * u
+        for (end in 0..1) { val cx = wayX(st, end.toFloat()); val cy = wayY(st, 0f); val b = RectF(cx - 9 * u, cy - 15 * u, cx + 9 * u, cy + 15 * u)
+            p.style = Paint.Style.FILL; p.color = Pal.NAVY; cv.drawRoundRect(b, 4.5f * u, 4.5f * u, p); b.inset(2 * u, 2.5f * u); p.color = Pal.WHITE; cv.drawRoundRect(b, 2.5f * u, 2.5f * u, p)
+            val full = if (end == 1) seen else 1f - seen; if (full > 0.01f) { p.color = if (end == 1) Pal.orange else Pal.SKYMID; cv.drawRoundRect(RectF(b.left, b.bottom - b.height() * full, b.right, b.bottom), 2.5f * u, 2.5f * u, p) }
+            tp.color = Pal.navy; val s = android.text.TextUtils.ellipsize(if (end == 0) wayFrom else wayTo, android.text.TextPaint(tp), 110 * u, android.text.TextUtils.TruncateAt.END).toString(); val w = tp.measureText(s)
+            cv.drawText(s, if (end == 0) maxOf(cx, st.left + w / 2) else minOf(cx, st.right - w / 2), cy + 29 * u, tp) }
+    }
     private fun bubble(cv: Canvas, s: String, bx0: Float, by: Float, alpha: Int) {
         tp.textSize = 12.5f * u; tp.color = Pal.NAVY; tp.alpha = alpha
         val w = tp.measureText(s) + 18 * u; val h = 24 * u

@@ -42,7 +42,7 @@ object NetUtil {
 
 /** Opens this phone's own network. 5 GHz when the phone allows it, else whatever band works. */
 @SuppressLint("MissingPermission")
-class Host(private val c: Context) {
+class Host(private val c: Context, private val quiet: Boolean = false) {
     companion object {   // old-phone mode: open the drop on 2.4 GHz so phones/laptops without 5 GHz can see it
         private fun p(c: Context) = c.getSharedPreferences("net", Context.MODE_PRIVATE)
         fun oldPhones(c: Context) = p(c).getBoolean("oldPhones", false)
@@ -57,11 +57,16 @@ class Host(private val c: Context) {
         val name = NetUtil.deviceName(c).replace(Regex("[^A-Za-z0-9 '._-]"), "").take(14).trim().ifBlank { "Phone" }
         val ab = "abcdefghjkmnpqrstuvwxyz"
         val ssid = "DIRECT-" + ab.random() + ab.random() + "-OWO $name"
-        val pass = (1..10).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("")
+        // a phone tapped on the radar gets the way in sealed, nobody types it: random letters, no question at the door
+        val sealed = quiet || Nearby.askFirst != null
+        // easy to say and type for someone without the app (STAR, 2026-12-30): "TECNO Spark" -> owo-droptecnospark
+        // anyone nearby who reads the network's name can work it out, so everyone who joins is let in by hand (Server.atDoor)
+        // shortcut: that question doesn't stop someone recording the radio itself, go back to random letters if drops must stay private from experts
+        val pass = if (sealed) (1..10).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("") else "owo-drop" + name.lowercase(java.util.Locale.ROOT).filter { it in 'a'..'z' || it in '0'..'9' }
         fun create(band: Int, triesLeft: Int) {
             val cfg = WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(pass).setGroupOperatingBand(band).build()
             m.createGroup(ch, cfg, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() { h.postDelayed({ info(ssid, pass, 8, done) }, 700) }
+                override fun onSuccess() { h.postDelayed({ info(ssid, pass, !sealed, 8, done) }, 700) }
                 override fun onFailure(reason: Int) {
                     if (stopped) return
                     when {
@@ -74,16 +79,16 @@ class Host(private val c: Context) {
             })
         }
         m.removeGroup(ch, null)
-        val asked = Nearby.ask(c, ssid, pass)
+        val asked = !quiet && Nearby.ask(c, ssid, pass)
         h.postDelayed({ Nearby.letGo(); if (!stopped) create(if (oldPhones(c)) WifiP2pConfig.GROUP_OWNER_BAND_2GHZ else WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, 1) }, if (asked) Nearby.HEAD_START else 600)
     }
 
-    private fun info(ssid: String, pass: String, tries: Int, done: (Hub.Net?, String?) -> Unit) {
+    private fun info(ssid: String, pass: String, guarded: Boolean, tries: Int, done: (Hub.Net?, String?) -> Unit) {
         if (stopped) return
         m.requestGroupInfo(ch) { g ->
             val ip = NetUtil.ipv4().firstOrNull { it.second.startsWith("p2p") }?.first
-            if (g != null && ip != null) done(Hub.Net(g.networkName ?: ssid, g.passphrase ?: pass, g.frequency, ip, NetUtil.PORT), null)
-            else if (tries > 0) h.postDelayed({ info(ssid, pass, tries - 1, done) }, 600)
+            if (g != null && ip != null) done(Hub.Net(g.networkName ?: ssid, g.passphrase ?: pass, g.frequency, ip, NetUtil.PORT, guarded), null)
+            else if (tries > 0) h.postDelayed({ info(ssid, pass, guarded, tries - 1, done) }, 600)
             else done(null, "The drop network didn't come up. Try again.")
         }
     }
